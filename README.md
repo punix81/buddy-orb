@@ -469,6 +469,12 @@ Le tableau de bord est accessible depuis le diagnostic par le bouton `DASH`. Le 
 - Les erreurs SD ou de configuration sont prioritaires : carte indisponible, fichier absent/illisible, JSON invalide ou configuration refusée, avec une consigne de correction. La lecture de la SD est contrôlée toutes les 5 secondes dans la tâche réseau ; une requête HTTPS en cours peut retarder ce contrôle. Après correction de la SD ou du fichier, redémarrez pour recharger la configuration.
 - Le Wi-Fi affiche une connexion en cours pendant les 15 premières secondes, puis une indisponibilité si la connexion échoue. L’alerte s’efface au rétablissement du lien. Les cours encore disponibles restent affichés en cache.
 
+### Bougies en CHF
+
+Chaque bougie représente 30 minutes. La mèche relie le plus bas au plus haut, et le corps relie l’ouverture à la clôture. Les cartes montrent jusqu’à 12 heures et les fiches jusqu’à 24 heures. Sur les fiches, B et H donnent les extrêmes de la période et « Fin » indique le temps écoulé depuis la dernière clôture. Le balayage lumineux est décoratif.
+
+Après la mise à jour des prix, la carte interroge séparément les [historiques CoinGecko](https://docs.coingecko.com/reference/coins-id-ohlc) de BTC et ETH environ deux fois par heure. Si un historique échoue, la carte garde le dernier graphique en mémoire avec la mention « Bougies en cache ». Sans historique valide, elle affiche une grille sans données. Aucun réglage supplémentaire dans `config.json` n’est nécessaire.
+
 ### Chargement et rafraîchissement
 
 - Les quantités sont lues dans `quantites.bitcoin` et `quantites.ethereum` de `/config.json` au démarrage.
@@ -607,7 +613,7 @@ python3 tests/run.py --arduinojson /chemin/vers/ArduinoJson
 
 Les tests de configuration couvrent les types invalides, la compatibilité des clés historiques, les doublons et les durées bornées. Ceux du lecteur GIF et du bouton couvrent les erreurs de décodage, la dernière image et les rebonds. Les tests du cadran couvrent aussi les changements d’heure en Suisse, les décalages fractionnaires, les fuseaux de l’hémisphère sud, le fonctionnement sans écran météo et l’expiration du décalage de secours.
 
-Les six suites utilisent `g++`, Python et ArduinoJson **7.4.3**. Une fois la bibliothèque disponible, elles ne nécessitent ni réseau ni carte. Elles ne remplacent ni la compilation des deux environnements PlatformIO ni un essai sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
+Les sept suites utilisent `g++`, Python et ArduinoJson **7.4.3**. Une fois la bibliothèque disponible, elles ne nécessitent ni réseau ni carte. Elles ne remplacent ni la compilation des deux environnements PlatformIO ni un essai sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
 
 ## Licence
 

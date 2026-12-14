@@ -26,14 +26,14 @@ def arduinojson_path(path=None):
 
 def run_tests(path=None, suites=None):
     include = arduinojson_path(path)
-    suites = suites or ('config_input', 'crypto', 'clock', 'clock_service', 'gif_service', 'nicemcu_status')
+    suites = suites or ('config_input', 'crypto', 'clock', 'clock_service', 'gif_service', 'nicemcu_status', 'nicemcu_candles')
     with tempfile.TemporaryDirectory(prefix='buddy-orb-tests-') as directory:
         for suite in suites:
             binary = Path(directory) / suite
             sources = [ROOT / f'tests/native/{suite}_test.cpp', FIRMWARE / 'logic.cpp',
                        FIRMWARE / 'config_logic.cpp', FIRMWARE / 'state.cpp']
-            if suite == 'nicemcu_status':
-                sources = [ROOT / 'tests/native/nicemcu_status_test.cpp']
+            if suite in ('nicemcu_status', 'nicemcu_candles'):
+                sources = [sources[0]]
             if suite == 'clock_service':
                 sources.append(FIRMWARE / 'clock.cpp')
             if suite == 'gif_service':

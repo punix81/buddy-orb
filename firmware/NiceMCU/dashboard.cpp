@@ -17,17 +17,18 @@
 #include "state.h"
 #include "touch.h"
 #include "status.h"
+#include "candles.h"
 
 namespace {
 
 // Palette RGB565 : seuls les rendements utilisent le vert et le rouge.
-constexpr uint16_t FOND = 0x1083;
-constexpr uint16_t CARTE = 0x18E4;
-constexpr uint16_t FILET = 0x31A7;
-constexpr uint16_t VERT = 0x6E6F;
-constexpr uint16_t ROUGE = 0xFB6D;
+constexpr uint16_t FOND = 0x0843;
+constexpr uint16_t CARTE = 0x10A6;
+constexpr uint16_t FILET = 0x2150;
+constexpr uint16_t VERT = 0x27F3;
+constexpr uint16_t ROUGE = 0xFAAB;
 constexpr uint16_t AMBRE = 0xFDC9;
-constexpr uint16_t BLEU_ETH = 0xA53F;
+constexpr uint16_t BLEU_ETH = 0xAD3F;
 constexpr uint16_t GRIS = 0xADB6;
 constexpr uint16_t BLANC = 0xF79D;
 
@@ -45,10 +46,10 @@ struct Rect {
 };
 
 // Une seule geometrie pour le dessin ET les cibles tactiles, sans chevauchement.
-constexpr Rect DIAG_BTN = {260, 0, 60, 36};
+constexpr Rect DIAG_BTN = {256, 0, 64, 36};
 constexpr Rect RETOUR_BTN = {0, 0, 88, 36};
-constexpr Rect CARTE_BTC = {12, 120, 144, 88};
-constexpr Rect CARTE_ETH = {164, 120, 144, 88};
+constexpr Rect CARTE_BTC = {12, 97, 144, 112};
+constexpr Rect CARTE_ETH = {164, 97, 144, 112};
 
 struct DashboardSnapshot {
   uint32_t version = 0;
@@ -138,7 +139,11 @@ void publierSnapshot(StorageIssue stockage) {
   }
 }
 
+QueueHandle_t queues[2]{};
+
 void tacheReseau(void*) {
+  uint32_t lastChart = 0, interval = 0;
+  int asset = 0;
   StorageIssue stockage = storageInitialIssue(storageStatus());
   uint32_t dernierControleMs = millis();
   publierSnapshot(stockage);
@@ -171,13 +176,26 @@ void tacheReseau(void*) {
     if (ok || tentative) {
       publierSnapshot(stockage);
     }
+    // Stagger the two histories. Spot quotes and their backoff take priority.
+    if (!queues[asset]) asset ^= 1;
+    if (!tentative && derniereMajMs && !cryptoErreurReseau &&
+        millis()-lastChart >= interval && WiFi.status() == WL_CONNECTED &&
+        heureSynchronisee() && queues[asset]) {
+      History h{};
+      int code = fetchHistory(asset == 0, h);
+      if (code != 200) h.count = 0;
+      xQueueOverwrite(queues[asset], &h);
+      asset ^= 1;
+      lastChart = millis();
+      interval = code == 429 ? 1800000UL : asset ? 5000UL : 1795000UL;
+    }
     vTaskDelay(pdMS_TO_TICKS(1000));
   }
 }
 
 // Bande monochrome reutilisee : 1 406 octets statiques, aucun framebuffer
 // RGB565 de 153 600 octets ni allocation a chaque rafraichissement.
-// Le fond et les glyphes partent dans une seule transaction drawBitmap.
+// Le fond et les glyphes partent dans une seule transaction SPI.
 class BandeTexte : public Adafruit_GFX {
  public:
   BandeTexte() : Adafruit_GFX(296, 38) { setTextWrap(false); }
@@ -238,24 +256,17 @@ void texteAjuste(const char* texte, int16_t x, int16_t y, int16_t largeur,
   }
   bande.setCursor((droite ? largeur - l : 0) - x1, (hauteur - h) / 2 - y1);
   bande.print(texte);
-  tft.drawBitmap(x, y, bande.pixels, largeur, hauteur, couleur, fond);
-}
-
-void dessinerBouton(const Rect& r, const char* texte) {
-  tft.fillRect(r.x, r.y, r.w, r.h, FOND);
-  texteAjuste(texte, r.x + 8, r.y + 8, r.w - 16, r.h - 16, GRIS, FOND);
-}
-
-void dessinerEntete(bool detail, bool bitcoin) {
-  tft.drawFastHLine(12, 36, 296, FILET);
-  if (detail) {
-    dessinerBouton(RETOUR_BTN, "< Retour");
-    texteAjuste(bitcoin ? "Bitcoin / BTC" : "Ethereum / ETH", 96, 8, 156, 20,
-                bitcoin ? AMBRE : BLEU_ETH, FOND, &FreeSansBold9pt7b);
-  } else {
-    texteAjuste("Portefeuille", 12, 8, 232, 20, BLANC, FOND, &FreeSansBold9pt7b);
+  // Stream contiguous rows instead of setting an SPI window for each pixel.
+  uint16_t line[296];
+  tft.startWrite();
+  tft.setAddrWindow(x, y, largeur, hauteur);
+  for (int row = 0; row < hauteur; ++row) {
+    const auto* bits = bande.pixels + row * ((largeur+7)/8);
+    for (int col = 0; col < largeur; ++col)
+      line[col] = bits[col/8] & (0x80 >> (col%8)) ? couleur : fond;
+    tft.writePixels(line, largeur);
   }
-  dessinerBouton(DIAG_BTN, "Diag >");
+  tft.endWrite();
 }
 
 WifiState wifiEtat(const DashboardSnapshot& s) {
@@ -269,136 +280,248 @@ StatusMessage statutInterface(const DashboardSnapshot& s) {
   return dashboardStatus(s.stockage, wifiEtat(s), s.etat);
 }
 
-void dessinerSousTotal(const DashboardSnapshot& s, const StatusMessage& statut) {
-  const bool configure = s.btcQuantite >= 0.0 && s.ethQuantite >= 0.0;
-  const char* texte = statut.action[0] ? statut.action :
-    s.totalComplet ? "BTC + ETH" : configure ? "Cours indisponibles" :
-    "Quantites BTC / ETH dans /config.json";
-  texteAjuste(texte, 12, 101, 296, 10, statut.alert ? BLANC : GRIS, FOND);
+constexpr uint16_t CYAN = 0x2FDF, PINK = 0xF278;
+constexpr Rect PLOT = {12, 119, 296, 76};
+History charts[2]{};
+bool failed[2]{};
+uint32_t animationMs = 0;
+bool showChase = false;
+uint8_t phase = 0, revealed = 0;
+
+Rect plotRect(int i) {
+  if (vue != Vue::Dashboard) return PLOT;
+  const Rect& r = i ? CARTE_ETH : CARTE_BTC;
+  return {int16_t(r.x + 9), int16_t(r.y + 72), 126, 33};
+}
+
+void button(const Rect& r, const char* label) {
+  tft.fillRect(r.x, r.y, r.w, r.h, FOND);
+  tft.drawRect(r.x + 3, 5, r.w - 6, 26, FILET);
+  texteAjuste(label, r.x + 10, 9, r.w - 20, 18, CYAN, FOND);
+}
+
+void header() {
+  if (vue == Vue::Dashboard) {
+    for (int j = 0; j < 3; ++j)
+      for (int k = 0; k < 4; ++k)
+        tft.drawLine(12+j*7+k, 24, 18+j*7+k, 11, j == 2 ? PINK : CYAN);
+    texteAjuste("Portefeuille", 42, 6, 180, 23, BLANC, FOND, &FreeSansBold9pt7b);
+  } else {
+    button(RETOUR_BTN, "< Retour");
+    bool btc = vue == Vue::DetailBitcoin;
+    texteAjuste(btc ? "BTC / Bitcoin" : "ETH / Ethereum", 97, 6, 155, 23,
+                btc ? AMBRE : BLEU_ETH, FOND, &FreeSansBold9pt7b);
+  }
+  button(DIAG_BTN, "DIAG >");
+  tft.drawFastHLine(12, 35, 296, FILET);
+}
+
+int visibleCount(int i) {
+  return vue == Vue::Dashboard && charts[i].count > 24 ? 24 : charts[i].count;
+}
+
+void drawBars(int i, int first, int limit) {
+  const Rect r = plotRect(i);
+  const History& h = charts[i];
+  const int n = visibleCount(i);
+  if (!n || first >= n) return;
+  const Candle* bars = h.bars + h.count - n;
+  float lo = bars[0].low, hi = bars[0].high;
+  for (int j = 1; j < n; ++j) {
+    lo = fminf(lo, bars[j].low);
+    hi = fmaxf(hi, bars[j].high);
+  }
+  auto y = [&](float v) {
+    return r.y + (hi == lo ? r.h / 2 : int(roundf((hi-v)/(hi-lo)*(r.h-1))));
+  };
+  const int step = vue == Vue::Dashboard ? 5 : 6;
+  for (int j = first; j < n && j < limit; ++j) {
+    const Candle& c = bars[j];
+    int x = r.x + r.w - (n-j)*step + 1;
+    uint16_t ink = c.close > c.open ? VERT : c.close < c.open ? ROUGE : BLANC;
+    tft.drawFastVLine(x, y(c.high), y(c.low)-y(c.high)+1, ink);
+    tft.fillRect(x-1, y(fmaxf(c.open,c.close)), step-2, abs(y(c.open)-y(c.close))+1, ink);
+  }
+}
+
+void chartFrame(int i) {
+  const Rect r = plotRect(i);
+  tft.fillRect(r.x, r.y, r.w, r.h, CARTE);
+  for (int x = 0; x < r.w; x += vue == Vue::Dashboard ? 30 : 36)
+    tft.drawFastVLine(r.x+r.w-1-x, r.y, r.h, FILET);
+  for (int y = 0; y < r.h; y += (r.h+2)/3)
+    tft.drawFastHLine(r.x, r.y+y, r.w, FILET);
+  if (!charts[i].count) {
+    const char* label = failed[i] || !snapshot.wifiConfiguree || statutInterface(snapshot).alert ? "OHLC indisponible" : "Bougies 30 min...";
+    texteAjuste(label, r.x+6, r.y+r.h/2-6, r.w-12, 12, GRIS, CARTE);
+  } else {
+    drawBars(i, 0, revealed);
+  }
+}
+
+void animate() {
+  if (millis()-animationMs < 55) return;
+  animationMs = millis();
+  // A light travelling along the header never overwrites a price or candle.
+  int x = 12 + phase * 4;
+  tft.drawFastHLine(x, 35, 16, FILET);
+  phase = (phase+1) % 71;
+  x = 12 + phase * 4;
+  tft.drawFastHLine(x, 35, 12, CYAN);
+  tft.drawFastHLine(x+12, 35, 4, PINK);
+  if (showChase) {
+    // Decorative chase, separate from the price scale.
+    for (int j=0; j<12; ++j) {
+      int d = (j+12-(phase/2)%12)%12;
+      uint16_t ink = d == 0 ? PINK : d >= 9 ? CYAN : FILET;
+      for (int k=0; k<5; ++k)
+        tft.drawLine(198+j*9+k,233,203+j*9+k,226,ink);
+    }
+  }
+  if (revealed >= 48) return;
+  for (int i = 0; i < 2; ++i)
+    if (vue == Vue::Dashboard || (vue == Vue::DetailEthereum) == bool(i))
+      drawBars(i, revealed, revealed+4);
+  revealed += 4;
+}
+
+void price(double value, bool ok, int x, int y, int w, bool large) {
+  char buf[40] = "--";
+  if (ok) formaterMontant(value, buf, sizeof(buf));
+  texteAjuste(buf, x, y, w, large ? 34 : 23, BLANC, large ? FOND : CARTE,
+              large ? &FreeSansBold18pt7b : &FreeSansBold12pt7b);
+}
+
+void change(int i, int x, int y, int w, uint16_t bg) {
+  const auto& s = snapshot;
+  bool ok = i ? s.ethDisponible && s.ethVariationValide : s.btcDisponible && s.btcVariationValide;
+  double v = i ? s.ethVariation : s.btcVariation;
+  char buf[40] = "24 h  --";
+  if (ok) snprintf(buf, sizeof(buf), "%+.2f%%  24 h", v);
+  texteAjuste(buf, x, y, w, 14, !ok ? GRIS : v >= 0 ? VERT : ROUGE, bg);
+}
+
+void card(int i, bool frame) {
+  const Rect& r = i ? CARTE_ETH : CARTE_BTC;
+  uint16_t accent = i ? BLEU_ETH : AMBRE;
+  int x = r.x+9;
+  if (frame) {
+    tft.fillRect(r.x,r.y,r.w,r.h,CARTE);
+    tft.drawRect(r.x,r.y,r.w,r.h,FILET);
+    tft.fillRect(r.x,r.y,44,2,accent);
+    tft.fillRect(r.x,r.y,2,14,accent);
+    tft.drawFastHLine(r.x+r.w-18,r.y+r.h-1,18,accent);
+    tft.drawFastVLine(r.x+r.w-1,r.y+r.h-10,10,accent);
+    for (int j=0; j<3; ++j)
+      tft.drawLine(r.x+48+4*j,r.y+3,r.x+51+4*j,r.y,accent);
+    texteAjuste(i ? "ETH" : "BTC", x,r.y+6,54,18,accent,CARTE,&FreeSansBold9pt7b);
+    texteAjuste("CHF  >>",x+65,r.y+8,61,13,accent,CARTE,nullptr,true);
+    chartFrame(i);
+  }
+  price(i ? snapshot.ethChf : snapshot.btcChf, i ? snapshot.ethDisponible : snapshot.btcDisponible,
+        x,r.y+26,126,false);
+  change(i,x,r.y+51,126,CARTE);
+}
+
+void details(int i, bool frame) {
+  const auto& s = snapshot;
+  bool ok = i ? s.ethDisponible : s.btcDisponible;
+  price(i ? s.ethChf : s.btcChf, ok, 12,40,244,true);
+  texteAjuste("CHF",260,48,48,20,CYAN,FOND,&FreeSansBold9pt7b,true);
+  char amount[40] = "--", buf[64];
+  if (ok) formaterMontant(i ? s.ethUsd : s.btcUsd, amount, sizeof(amount));
+  snprintf(buf,sizeof(buf),"%s USD",amount);
+  texteAjuste(buf,12,76,186,20,BLANC,FOND,&FreeSansBold9pt7b);
+  change(i,204,79,104,FOND);
+  double qty = i ? s.ethQuantite : s.btcQuantite;
+  if (qty >= 0) snprintf(buf,sizeof(buf),"QTE %.8g %s",qty,i ? "ETH" : "BTC");
+  else strlcpy(buf,"QTE --",sizeof(buf));
+  texteAjuste(buf,12,100,155,14,GRIS,FOND);
+  texteAjuste("CHF  //  30 MIN",170,100,138,14,CYAN,FOND,nullptr,true);
+  if (frame) chartFrame(i);
 }
 
 void dessinerPied(const DashboardSnapshot& s) {
-  const StatusMessage statut = statutInterface(s);
-  char texte[64];
-  const bool cache = (s.btcDisponible || s.ethDisponible) &&
-    (statut.alert || wifiEtat(s) != WifiState::Connected || strcmp(s.etat, "OK") != 0);
-  if (s.derniereMajMs != 0) {
-    const uint32_t age = (millis() - s.derniereMajMs) / 1000;
-    if (age < 60) snprintf(texte, sizeof(texte), "Cours : %lu s%s",
-      (unsigned long)age, cache ? " / En cache" : "");
-    else snprintf(texte, sizeof(texte), "Cours : %lu min%s",
-      (unsigned long)(age / 60), cache ? " / En cache" : "");
+  const StatusMessage status = statutInterface(s);
+  char buf[64];
+  if (vue == Vue::Dashboard) {
+    texteAjuste(status.action[0] ? status.action : "BTC + ETH    //    BOUGIES 30 MIN",
+                12,80,296,13,status.alert ? BLANC : CYAN,FOND);
   } else {
-    snprintf(texte, sizeof(texte), "Cours : --%s", cache ? " / En cache" : "");
+    int i = vue == Vue::DetailEthereum;
+    const auto& h = charts[i];
+    if (h.count) {
+      float hi = h.bars[0].high, lo = h.bars[0].low;
+      for (int j=1; j<h.count; ++j) {
+        hi = fmaxf(hi,h.bars[j].high);
+        lo = fminf(lo,h.bars[j].low);
+      }
+      snprintf(buf,sizeof(buf),"B %.2f   H %.2f",lo,hi);
+      texteAjuste(buf,12,197,195,12,GRIS,FOND);
+      time_t now = time(nullptr);
+      snprintf(buf,sizeof(buf),"Fin -%ld min",long(now > h.end ? (now-h.end)/60 : 0));
+      texteAjuste(buf,207,197,101,12,CYAN,FOND,nullptr,true);
+    } else texteAjuste("",12,197,296,12,GRIS,FOND);
   }
-  texteAjuste(statut.alert && !cache ? statut.action : texte,
-              12, 211, 296, 10, GRIS, FOND);
-  texteAjuste(statut.title, 12, 222, 296, 18, statut.alert ? BLANC : GRIS,
-              FOND, &FreeSansBold9pt7b);
-  if (vue == Vue::Dashboard) dessinerSousTotal(s, statut);
-}
-
-void dessinerTotal(const DashboardSnapshot& s) {
-  const StatusMessage statut = statutInterface(s);
-  texteAjuste(statut.storageFault ? "! SD / CONFIGURATION" : "TOTAL / CHF",
-              12, 44, 296, 12, statut.storageFault ? BLANC : GRIS, FOND);
-  char montant[48];
-  const bool configure = s.btcQuantite >= 0.0 && s.ethQuantite >= 0.0;
-  if (statut.storageFault) {
-    strlcpy(montant, statut.title, sizeof(montant));
-  } else if (s.totalComplet) {
-    formaterMontant(s.total, montant, sizeof(montant));
-  } else {
-    strlcpy(montant, configure ? "Total incomplet" : "Portefeuille a configurer",
-            sizeof(montant));
+  bool stale = false;
+  for (int i=0; i<2; ++i) {
+    if (vue != Vue::Dashboard && (vue == Vue::DetailEthereum) != bool(i)) continue;
+    if (charts[i].count && (failed[i] || time(nullptr) > charts[i].end+3600)) stale = true;
   }
-  texteAjuste(montant, 12, 62, 296, 34, BLANC, FOND,
-              s.totalComplet && !statut.storageFault
-                ? &FreeSansBold18pt7b : &FreeSansBold12pt7b);
-  dessinerSousTotal(s, statut);
-}
-
-void formaterVariation(bool valide, double variation, char* texte, size_t taille) {
-  if (valide && isfinite(variation)) {
-    // Le signe ASCII - est supporte par les polices embarquees (pas U+2212).
-    snprintf(texte, taille, "%+.2f %% / 24 h", variation);
-  } else {
-    strlcpy(texte, "24 h : --", taille);
+  bool cache = (s.btcDisponible || s.ethDisponible) && (wifiEtat(s) != WifiState::Connected || strcmp(s.etat,"OK"));
+  uint32_t age = (millis()-s.derniereMajMs)/1000;
+  if (s.derniereMajMs)
+    snprintf(buf,sizeof(buf),"Cours %lu %s%s%s",(unsigned long)(age<60 ? age : age/60),
+             age<60 ? "s" : "min",cache ? " / En cache" : "",stale ? " / Bougies en cache" : "");
+  else strlcpy(buf,"Cours --",sizeof(buf));
+  texteAjuste(status.alert && !cache && vue != Vue::Dashboard ? status.action : buf,
+              12,211,296,10,GRIS,FOND);
+  if (status.title[0] || !showChase)
+    texteAjuste(status.title,12,222,296,18,status.alert ? PINK : CYAN,FOND,&FreeSansBold9pt7b);
+  showChase = !status.title[0];
+  if (showChase) {
+    texteAjuste("BUDDY",12,224,34,12,PINK,FOND);
+    texteAjuste("// ORB",46,224,50,12,CYAN,FOND);
+    tft.drawFastHLine(100,230,90,FILET);
   }
-}
-
-uint16_t couleurVariation(bool valide, double variation) {
-  return !valide || !isfinite(variation) ? GRIS : variation >= 0.0 ? VERT : ROUGE;
-}
-
-void dessinerCarte(const Rect& r, const char* symbole, uint16_t accent,
-                   bool disponible, double prix, bool variationValide,
-                   double variation, bool cadre) {
-  if (cadre) {
-    tft.fillRoundRect(r.x, r.y, r.w, r.h, 6, CARTE);
-    tft.drawRoundRect(r.x, r.y, r.w, r.h, 6, FILET);
-    texteAjuste(symbole, r.x + 10, r.y + 8, 66, 17, accent, CARTE,
-                &FreeSansBold9pt7b);
-    texteAjuste("CHF", r.x + r.w - 42, r.y + 11, 32, 10, GRIS, CARTE, nullptr, true);
-  }
-  char texte[48];
-  if (disponible) formaterMontant(prix, texte, sizeof(texte));
-  else strlcpy(texte, "--", sizeof(texte));
-  texteAjuste(texte, r.x + 10, r.y + 32, r.w - 20, 24, BLANC, CARTE,
-              &FreeSansBold12pt7b);
-  formaterVariation(variationValide && disponible, variation, texte, sizeof(texte));
-  texteAjuste(texte, r.x + 10, r.y + 65, r.w - 20, 14,
-              couleurVariation(variationValide && disponible, variation), CARTE);
-}
-
-void dessinerDashboard(const DashboardSnapshot& s, bool cadre) {
-  if (cadre) dessinerEntete(false, false);
-  dessinerTotal(s);
-  dessinerCarte(CARTE_BTC, "BTC", AMBRE, s.btcDisponible, s.btcChf,
-                s.btcVariationValide, s.btcVariation, cadre);
-  dessinerCarte(CARTE_ETH, "ETH", BLEU_ETH, s.ethDisponible, s.ethChf,
-                s.ethVariationValide, s.ethVariation, cadre);
-  dessinerPied(s);
-}
-
-void dessinerDetail(const DashboardSnapshot& s, bool bitcoin, bool cadre) {
-  if (cadre) {
-    dessinerEntete(true, bitcoin);
-    tft.fillRoundRect(12, 46, 296, 162, 6, CARTE);
-    texteAjuste("COURS / CHF", 22, 56, 276, 12, GRIS, CARTE);
-    tft.drawFastHLine(22, 177, 276, FILET);
-  }
-  const bool disponible = bitcoin ? s.btcDisponible : s.ethDisponible;
-  const bool variationValide = bitcoin ? s.btcVariationValide : s.ethVariationValide;
-  const double prix = bitcoin ? s.btcChf : s.ethChf;
-  const double usd = bitcoin ? s.btcUsd : s.ethUsd;
-  const double variation = bitcoin ? s.btcVariation : s.ethVariation;
-  const double quantite = bitcoin ? s.btcQuantite : s.ethQuantite;
-  char montant[40];
-  char texte[64];
-  if (disponible) formaterMontant(prix, montant, sizeof(montant));
-  else strlcpy(montant, "--", sizeof(montant));
-  texteAjuste(montant, 22, 77, 276, 36, BLANC, CARTE, &FreeSansBold18pt7b);
-  if (disponible) formaterMontant(usd, montant, sizeof(montant));
-  snprintf(texte, sizeof(texte), "%s USD", montant);
-  texteAjuste(texte, 22, 122, 276, 20, GRIS, CARTE, &FreeSansBold9pt7b);
-  formaterVariation(variationValide && disponible, variation, texte, sizeof(texte));
-  texteAjuste(texte, 22, 151, 276, 16,
-              couleurVariation(variationValide && disponible, variation), CARTE);
-  if (quantite >= 0.0) snprintf(texte, sizeof(texte), "Quantite : %.8g %s",
-                              quantite, bitcoin ? "BTC" : "ETH");
-  else strlcpy(texte, "Quantite a configurer", sizeof(texte));
-  texteAjuste(texte, 22, 186, 276, 12, GRIS, CARTE);
-  dessinerPied(s);
 }
 
 void dessinerVue(bool cadre = true) {
-  // Effacement global uniquement a l'ouverture ou lors d'un changement de vue.
-  if (cadre) tft.fillScreen(FOND);
-  if (vue == Vue::Dashboard) dessinerDashboard(snapshot, cadre);
-  else dessinerDetail(snapshot, vue == Vue::DetailBitcoin, cadre);
+  if (cadre) {
+    tft.fillScreen(FOND);
+    header();
+    revealed = 0;
+  }
+  const auto& s = snapshot;
+  if (vue == Vue::Dashboard) {
+    auto status = statutInterface(s);
+    if (status.storageFault || !s.totalComplet) {
+      const char* title = status.storageFault ? status.title :
+        s.btcQuantite < 0 || s.ethQuantite < 0 ? "Portefeuille a configurer" : "Total incomplet";
+      texteAjuste(title,12,40,296,36,BLANC,FOND,&FreeSansBold12pt7b);
+    } else {
+      price(s.total,true,12,41,244,true);
+      texteAjuste("CHF",256,41,52,34,CYAN,FOND,&FreeSansBold9pt7b,true);
+    }
+    card(0,cadre);
+    card(1,cadre);
+  } else details(vue == Vue::DetailEthereum,cadre);
+  dessinerPied(s);
   derniereVersionAffichee = snapshot.version;
   dernierAgeAfficheMs = millis();
+}
+
+void readCharts() {
+  for (int i=0; i<2; ++i) {
+    History next;
+    if (!queues[i] || !xQueueReceive(queues[i],&next,0)) continue;
+    failed[i] = !next.count;
+    if (next.count) charts[i] = next;
+    if (vue != Vue::Dashboard && (vue == Vue::DetailEthereum) != bool(i)) continue;
+    revealed = 0;
+    chartFrame(i);
+    dessinerPied(snapshot);
+  }
 }
 
 void lireSnapshot() {
@@ -437,6 +560,10 @@ void dashboardStartNetwork() {
     Serial.println("Dashboard : impossible de creer la file de snapshots.");
     return;
   }
+  for (int i=0; i<2; ++i) {
+    queues[i] = xQueueCreate(1, sizeof(History));
+    failed[i] = !queues[i];
+  }
   if (xTaskCreatePinnedToCore(tacheReseau, "crypto", 16384, nullptr, 1,
                               nullptr, 0) != pdPASS) {
     Serial.println("Dashboard : impossible de creer la tache reseau.");
@@ -469,13 +596,11 @@ bool dashboardUpdate() {
   }
   derniereLectureMs = millis();
 
+  readCharts();
+  animate();
   const TouchPoint point = touchRead();
-  if (!point.readOk) {
-    return false;
-  }
-
-  const bool frontAppui = point.pressed && !dernierePression;
-  dernierePression = point.pressed;
+  const bool frontAppui = point.readOk && point.pressed && !dernierePression;
+  if (point.readOk) dernierePression = point.pressed;
 
   if (frontAppui) {
     if (DIAG_BTN.contient(point.x, point.y)) {
