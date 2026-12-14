@@ -7,6 +7,10 @@
   "latitude": 46.9480,
   "longitude": 7.4474,
   "lieu": "Berne",
+  "quantites": {
+    "bitcoin": 0.25,
+    "ethereum": 2.0
+  },
   "cryptos": [
     { "id": "bitcoin", "display": 10 },
     { "id": "ethereum", "display": 10 },

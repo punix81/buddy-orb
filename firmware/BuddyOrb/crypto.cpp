@@ -99,6 +99,7 @@ bool recupererCryptos() {
   return true;
 }
 
+#ifndef BUDDY_TARGET_NICEMCU
 bool afficherCryptoTransition(Crypto& crypto, uint32_t dureeMs) {
   if (!config.wifiConfiguree || dureeMs == 0) return false;
   recupererCryptos();
@@ -128,3 +129,4 @@ bool afficherCryptoTransition(Crypto& crypto, uint32_t dureeMs) {
   }
   return false;
 }
+#endif

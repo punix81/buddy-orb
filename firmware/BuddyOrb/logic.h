@@ -14,6 +14,7 @@ void signalerEchecCrypto(uint32_t delaiImposeMs);
 bool requeteCryptoAutorisee(uint32_t maintenantMs);
 uint32_t dureeAffichageMs(long secondes);
 bool appliquerConfiguration(JsonObjectConst doc, char* erreur, size_t taille);
+void assurerCryptosDashboard();
 bool appliquerMeteo(JsonObjectConst courant, uint32_t receptionMs);
 
 bool requeteMeteoAutorisee(uint32_t maintenantMs);

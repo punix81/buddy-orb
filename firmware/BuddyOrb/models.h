@@ -11,6 +11,10 @@ struct Configuration {
   uint8_t bouclesParGif = GIF_LOOPS_PER_FILE;
   uint32_t dureeMeteoMs = METEO_DUREE_MS;
   uint32_t dureeHeureMs = HEURE_DUREE_MS;
+  // Quantites du tableau de bord crypto, en unites de chaque crypto.
+  // -1 signifie "non renseignee" : le total est alors incomplet.
+  double quantiteBitcoin = -1.0;
+  double quantiteEthereum = -1.0;
 };
 
 struct Meteo {

@@ -37,6 +37,15 @@ long entierBorne(JsonVariantConst valeur, long defaut, long minimum, long maximu
   return static_cast<long>(nombre);
 }
 
+// Une quantite absente, negative ou non finie vaut -1 : le tableau de bord
+// affichera "Total incomplet" au lieu d'inventer une valeur.
+double quantiteBornee(JsonVariantConst valeur) {
+  if (!valeur.is<double>()) return -1.0;
+  const double nombre = valeur.as<double>();
+  if (!isfinite(nombre) || nombre < 0.0 || nombre > 1.0e9) return -1.0;
+  return nombre;
+}
+
 bool couleurRGB565(const char* texte, uint16_t& resultat) {
   if (!texte) return false;
   if (*texte == '#') texte++;
@@ -111,6 +120,7 @@ bool appliquerConfiguration(JsonObjectConst doc, char* erreur, size_t taille) {
   const char* motDePasse = doc["wifi_password"] | "";
   if (strlen(ssid) > 32 || strlen(motDePasse) > 64) return echec("identifiants WiFi trop longs");
   if (!doc["cryptos"].isNull() && !doc["cryptos"].is<JsonArrayConst>()) return echec("cryptos doit etre un tableau");
+  if (!doc["quantites"].isNull() && !doc["quantites"].is<JsonObjectConst>()) return echec("quantites doit etre un objet");
 
   // Preparation transactionnelle : une erreur ne laisse pas une config partielle.
   Configuration candidate;
@@ -124,6 +134,11 @@ bool appliquerConfiguration(JsonObjectConst doc, char* erreur, size_t taille) {
   candidate.bouclesParGif = entierBorne(boucles, GIF_LOOPS_PER_FILE, 1, 255);
   candidate.dureeMeteoMs = dureeAffichageMs(entierBorne(doc["displayMeteo"], METEO_DUREE_MS / 1000, 0, 3600));
   candidate.dureeHeureMs = dureeAffichageMs(entierBorne(doc["displayHeure"], HEURE_DUREE_MS / 1000, 0, 3600));
+  if (doc["quantites"].is<JsonObjectConst>()) {
+    JsonObjectConst quantites = doc["quantites"];
+    candidate.quantiteBitcoin = quantiteBornee(quantites["bitcoin"]);
+    candidate.quantiteEthereum = quantiteBornee(quantites["ethereum"]);
+  }
   Crypto liste[MAX_CRYPTOS];
   uint8_t nombre = 0;
   if (doc["cryptos"].is<JsonArrayConst>()) {
@@ -170,4 +185,24 @@ bool appliquerMeteo(JsonObjectConst courant, uint32_t receptionMs) {
   if (!isfinite(suivante.temperature) || !isfinite(suivante.ressenti)) return false;
   meteo = suivante;
   return true;
+}
+
+// La cible NiceMCU a besoin des deux cartes BTC/ETH meme si la liste
+// "cryptos" de /config.json ne les contient pas ou les desactive.
+void assurerCryptosDashboard() {
+  const char* ids[] = {"bitcoin", "ethereum"};
+  for (const char* id : ids) {
+    Crypto* existant = nullptr;
+    for (uint8_t i = 0; i < nombreCryptos; i++) {
+      if (strcmp(cryptos[i].id, id) == 0) {
+        existant = &cryptos[i];
+        break;
+      }
+    }
+    if (existant != nullptr) {
+      if (existant->dureeMs == 0) existant->dureeMs = CRYPTO_DUREE_MS;
+    } else {
+      ajouter(cryptos, nombreCryptos, id, nullptr, nullptr, nullptr, CRYPTO_DUREE_MS);
+    }
+  }
 }

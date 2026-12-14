@@ -1,19 +1,26 @@
-# Buddy Orb — compagnon d’affichage ESP32-S2
+# Buddy Orb — compagnon d’affichage ESP32
 
-Buddy Orb est un afficheur **autonome** pour LOLIN S2 Mini (ESP32-S2) et écran rond GC9A01 de 240 × 240 pixels. Il lit les GIF d’une microSD et peut afficher les cours crypto, la météo et l’heure locale. Aucun bridge, plugin OpenCode ou ordinateur n’est nécessaire après le téléversement.
+Buddy Orb est un afficheur **autonome** pour deux cibles :
 
-**Cycle :** GIF (5 lectures par défaut) → cartes crypto dans l’ordre de la configuration → météo → cadran horaire → GIF suivant. Seules les fenêtres activées s’affichent. Le bouton tactile passe au GIF suivant, sans terminer le reste du cycle. Sans configuration Wi-Fi valide, les GIF restent utilisables.
+- **LOLIN S2 Mini (ESP32-S2)** avec écran rond GC9A01 de 240 × 240 pixels : cible historique, cycle GIF → crypto → météo → horloge.
+- **NiceMCU-32S-DEV_2.8IPS (ESP32-D0WD-V3)** avec écran ST7789 240 × 320 en paysage 320 × 240, tactile capacitif CST816D et lecteur microSD intégré : cible de la console crypto de bureau. Elle contient un **tableau de bord crypto** (total CHF + cartes tactiles BTC/ETH) et une **page de diagnostic matériel** (écran, quatre coins tactiles, microSD et `/config.json`). Par défaut, elle démarre sur le diagnostic tant que le portage n’a pas été validé sur la carte ; le bouton `DASH` ouvre le tableau de bord et `DIAG` revient au diagnostic.
+
+Le firmware lit les GIF d’une microSD et peut afficher les cours crypto, la météo et l’heure locale sur la cible LOLIN. Aucun bridge, plugin OpenCode ou ordinateur n’est nécessaire après le téléversement. Le tableau de bord NiceMCU ne se connecte au Wi-Fi qu’avec une configuration valide et n’affiche jamais les identifiants Wi-Fi.
+
+**Cible LOLIN — cycle :** GIF (5 lectures par défaut) → cartes crypto dans l’ordre de la configuration → météo → cadran horaire → GIF suivant. Seules les fenêtres activées s’affichent. Le bouton tactile passe au GIF suivant, sans terminer le reste du cycle. Sans configuration Wi-Fi valide, les GIF restent utilisables.
 
 ## Démarrage rapide
 
-1. Câblez l’écran, le lecteur et le bouton selon le [tableau des connexions](#connexions), carte débranchée.
-2. Préparez une microSD en FAT32 et copiez au moins un GIF **240 × 240 px** à sa racine. Pour les écrans d’information, copiez aussi [`config.example.json`](config.example.json) sous le nom `config.json` à la racine, puis adaptez-le localement.
-3. Téléversez avec [PlatformIO](#compilation-et-téléversement-avec-platformio), méthode de référence, ou [Arduino IDE](#installation-avec-arduino-ide).
-4. Ouvrez le moniteur série à **115200 bauds** : vérifiez que la carte SD est détectée et qu’un GIF est chargé. Avec deux GIF, un appui tactile doit changer d’animation. Avec le Wi-Fi configuré, laissez passer un cycle pour voir les fenêtres activées.
+1. **LOLIN S2 Mini :** câblez l’écran, le lecteur et le bouton selon le [tableau des connexions](#connexions), carte débranchée. **NiceMCU :** utilisez la carte intégrée, sans câblage externe.
+2. Préparez une microSD en FAT32. Pour la LOLIN, copiez au moins un GIF **240 × 240 px** à sa racine. Pour la NiceMCU, copiez [`config.example.json`](config.example.json) ou la variante minimale [`config.exemple.json`](config.exemple.json) sous le nom `config.json` à la racine ; renseignez `quantites.bitcoin` et `quantites.ethereum` pour le tableau de bord.
+3. Téléversez l’environnement correspondant avec [PlatformIO](#compilation-et-téléversement-avec-platformio), méthode de référence. La LOLIN peut aussi être ouverte dans [Arduino IDE](#installation-avec-arduino-ide).
+4. Ouvrez le moniteur série à **115200 bauds**. Sur la LOLIN, vérifiez que la carte SD est détectée et qu’un GIF est chargé. Sur la NiceMCU, vérifiez d’abord l’écran, les quatre coins tactiles et le montage de la microSD (voir [Diagnostic matériel NiceMCU](#diagnostic-matériel-nicemcu)), puis touchez `DASH` pour ouvrir le tableau de bord.
 
 ## Matériel nécessaire
 
-- 1 LOLIN S2 Mini (ESP32-S2), carte cible du dépôt
+### Cible historique LOLIN S2 Mini
+
+- 1 LOLIN S2 Mini (ESP32-S2), carte cible historique du dépôt
 - 1 écran rond TFT GC9A01 240 × 240 pixels
 - 1 module lecteur de carte microSD SPI
 - 1 module bouton tactile capacitif TTP223
@@ -21,7 +28,17 @@ Buddy Orb est un afficheur **autonome** pour LOLIN S2 Mini (ESP32-S2) et écran 
 - Fils Dupont
 - Alimentation USB ou alimentation 5 V adaptée à la carte ESP32-S2
 
+### Cible NiceMCU-32S-DEV_2.8IPS
+
+- 1 carte NiceMCU-32S-DEV_2.8IPS (ESP32-D0WD-V3, ST7789 240 × 320, CST816D, lecteur microSD intégré)
+- 1 carte microSD formatée en FAT32
+- 1 câble USB adapté à la carte
+
+Aucun écran, tactile ou lecteur externe n’est nécessaire sur cette cible : ils sont intégrés à la carte.
+
 ## Connexions
+
+### Cible LOLIN S2 Mini (historique)
 
 Le code utilise un bus SPI matériel partagé entre l’écran et la carte SD.
 
@@ -45,6 +62,36 @@ Notes importantes :
 - Les GPIO de l’ESP32-S2 sont en logique **3,3 V**. Vérifiez l’alimentation requise par chacun de vos modules ; ne reliez pas de signal 5 V à un GPIO.
 - Si votre module microSD ne fonctionne pas sur GPIO 34, choisissez une autre broche libre et modifiez `SD_CS` dans `firmware/BuddyOrb/settings.h`.
 
+### Cible NiceMCU-32S-DEV_2.8IPS
+
+Brochage repris du dépôt officiel (`platformio.ini` et `include/nicemcu/board_config.h`) et du schéma officiel **V2.0** (`docs/NiceMCU-32S-2.8IPS_原理图V2.0.pdf`) :
+
+| Signal | GPIO | Périphérique |
+|---|---:|---|
+| Écran MOSI | 13 | ST7789 |
+| Écran SCLK | 14 | ST7789 |
+| Écran CS | 15 | ST7789 |
+| Écran DC | 12 | ST7789 |
+| Reset partagé | 2 | ST7789 + CST816D |
+| Rétroéclairage | 25 | ST7789, actif haut |
+| Tactile SDA | 33 | CST816D |
+| Tactile SCL | 32 | CST816D |
+| Tactile IRQ | 36 | CST816D |
+| SD CLK | 18 | microSD |
+| SD MISO | 19 | microSD |
+| SD MOSI | 23 | microSD |
+| SD CS, connecteur TF intégré | 5 | microSD, schéma V2.0 |
+| SD CS, connecteur SPI externe | 27 | connecteur 1,25 mm, manuel V2.0 |
+
+Notes importantes :
+
+- L’écran et la microSD ont **deux bus SPI distincts** : VSPI (MOSI 13, SCLK 14) pour l’écran, HSPI (MOSI 23, MISO 19, SCLK 18) pour la carte SD. Ne les réunissez pas.
+- Le reset GPIO 2 est commun à l’écran et au tactile. Le firmware le pulse une fois avant d’initialiser les deux périphériques.
+- Le rétroéclairage GPIO 25 est actif haut ; il est piloté en tout-ou-rien par `displaySetBacklight()`.
+- Le tactile CST816D est à l’adresse I²C `0x15`. Il renvoie des coordonnées natives en portrait 240 × 320 ; le firmware les transforme pour le paysage 320 × 240.
+- **CS microSD :** le schéma V2.0 câble le connecteur TF intégré sur **IO 5** (CD/DAT3) ; il montre aussi **IO 27** en CS du connecteur SPI externe 1,25 mm, tandis que le manuel V2.0 liste IO 27/18/19/23 pour le bloc SPI. Le firmware essaie IO 5 puis IO 27 et affiche la broche qui a monté la carte. La détection d’insertion (CD, broche 9) n’est pas câblée : seul `SD.begin()` fait foi.
+- Les GPIO de l’ESP32 sont en logique **3,3 V**. Ne reliez pas de signal 5 V à un GPIO.
+
 ## Bibliothèques Arduino
 
 Pour Arduino IDE, installez les mêmes versions que celles de [`platformio.ini`](platformio.ini) :
@@ -58,6 +105,17 @@ Pour Arduino IDE, installez les mêmes versions que celles de [`platformio.ini`]
 | ArduinoJson (Benoît Blanchon) | 7.4.3 |
 
 `SPI`, `SD`, `WiFi`, `WiFiClientSecure` et `HTTPClient` sont fournis par le cœur Arduino ESP32.
+
+Pour la cible NiceMCU, les dépendances sont séparées dans `platformio.ini` :
+
+| Bibliothèque | Version de référence | Usage |
+|---|---:|---|
+| Adafruit GFX Library | 2.0.1 | primitives graphiques |
+| Adafruit ST7735 and ST7789 Library | 1.12.0 | pilote ST7789 |
+| Adafruit BusIO | 1.17.4 | bus SPI de la bibliothèque Adafruit |
+| ArduinoJson | 7.4.3 | lecture de `/config.json` |
+
+Le pilote CST816D est local (`firmware/NiceMCU/touch.cpp`) et utilise `Wire` ; aucune bibliothèque tactile externe n’est nécessaire. La cible NiceMCU compile `crypto.cpp` et `network.cpp` pour CoinGecko/Wi-Fi, mais ni GC9A01A ni AnimatedGIF.
 
 ## Préparation de la carte microSD
 
@@ -84,10 +142,12 @@ Recommandations pour chaque GIF :
 
 ## Installation avec Arduino IDE
 
-1. Dans Arduino IDE, installez le cœur **esp32 by Espressif Systems**. La référence PlatformIO utilise Arduino ESP32 **2.0.14** ; le dépôt ne garantit pas les autres versions.
+1. Dans Arduino IDE, installez le cœur **esp32 by Espressif Systems**. La cible LOLIN de référence utilise Arduino ESP32 **2.0.14** ; le dépôt ne garantit pas les autres versions.
 2. Ouvrez [`firmware/BuddyOrb/BuddyOrb.ino`](firmware/BuddyOrb/BuddyOrb.ino), en gardant tous les fichiers du dossier ensemble. Installez les [bibliothèques](#bibliothèques-arduino) ci-dessus.
 3. Choisissez **LOLIN S2 Mini**, vérifiez **USB CDC On Boot → Enabled** pour la console USB, puis sélectionnez le port de la carte et téléversez.
 4. Ouvrez le moniteur série à **115200 bauds**. Sous Windows, rechoisissez le port `COM` si son numéro change après le redémarrage.
+
+La cible **NiceMCU** se compile avec PlatformIO uniquement : elle utilise un second cœur Arduino ESP32 (2.0.17 via `espressif32@7.0.1`) et un point d’entrée distinct. Le sketch `firmware/BuddyOrb/BuddyOrb.ino` reste celui de la LOLIN.
 
 ## Configuration principale
 
@@ -172,6 +232,10 @@ Le WiFi, la localisation et le rythme de défilement sont lus au démarrage depu
   "animetedGif": 5,
   "displayMeteo": 30,
   "displayHeure": 10,
+  "quantites": {
+    "bitcoin": 0.25,
+    "ethereum": 2.0
+  },
   "cryptos": [
     { "id": "bitcoin", "display": 30 },
     { "id": "ethereum", "display": 30 },
@@ -192,6 +256,7 @@ Le WiFi, la localisation et le rythme de défilement sont lus au démarrage depu
 - `animetedGif` : nombre de lectures complètes d’un GIF avant de passer au suivant (`1` à `255`, défaut `5`). L’alias `animatedGif` est aussi accepté.
 - `displayMeteo` : durée d’affichage de la météo en secondes (`0` à `3600`, défaut `30`). `0` désactive l’affichage de la météo.
 - `displayHeure` : durée du cadran horaire après la météo, en secondes (`0` à `3600`, défaut `10`). `0` désactive ce cadran. Cette option est indépendante de `displayMeteo`.
+- `quantites` (cible NiceMCU, optionnel) : objet `{ "bitcoin": nombre, "ethereum": nombre }` donnant les quantités détenues, en unités de chaque crypto. Les valeurs doivent être finies et positives ou nulles ; une valeur absente ou invalide laisse la quantité inconnue et le tableau de bord affiche **« Portefeuille a configurer »**. Les autres clés sont ignorées. Le tableau de bord ajoute automatiquement BTC et ETH à la requête CoinGecko s’ils ne figurent pas dans `cryptos`.
 - `cryptos` : tableau des cryptomonnaies à afficher, dans l’ordre du tableau, **10 entrées maximum**. Chaque entrée accepte les clés suivantes :
   - `id` (**obligatoire**) : identifiant CoinGecko en minuscules, chiffres et tirets (`bitcoin`, `ethereum`, `avalanche-2`, `usd-coin`, etc.) ;
   - `nom` (optionnel) : nom affiché en haut de l’écran (19 caractères maximum) ;
@@ -202,7 +267,7 @@ Le WiFi, la localisation et le rythme de défilement sont lus au démarrage depu
   - Forme courte acceptée : `"cryptos": ["bitcoin", "ethereum", "solana"]` (durée `30` s par défaut pour chaque crypto). Les deux formes peuvent être mélangées dans le tableau.
 - Si `cryptos` est absent, les clés historiques `displayBitcoin` et `displayEthereum` restent acceptées et produisent les deux fenêtres Bitcoin puis Ethereum. Un tableau `cryptos` vide désactive toutes les fenêtres crypto.
 
-Copiez le [modèle `config.example.json`](config.example.json) sous le nom `config.json` à la racine de la microSD. Le modèle contient des exemples, pas les valeurs par défaut du firmware. N’ajoutez jamais votre fichier `config.json`, votre mot de passe ou les coordonnées précises de votre domicile au dépôt.
+Copiez le [modèle `config.example.json`](config.example.json) sous le nom `config.json` à la racine de la microSD. Le modèle contient des exemples, pas les valeurs par défaut du firmware. Pour une configuration minimale du tableau de bord (BTC/ETH + quantités), utilisez [`config.exemple.json`](config.exemple.json), qui se copie également sous le nom `config.json`. N’ajoutez jamais votre fichier `config.json`, votre mot de passe ou les coordonnées précises de votre domicile au dépôt.
 
 Si `config.json` est absent ou invalide au démarrage, les GIF continuent sans fenêtres d’information. Les coordonnées doivent être deux nombres valides dans les plages indiquées ; des coordonnées hors limites font rejeter le fichier. Les durées numériques hors limites, elles, sont ramenées dans leur plage. Pour un affichage sans réseau, laissez `wifi_ssid` vide ou n’installez pas de `config.json`.
 
@@ -253,7 +318,7 @@ python3 tools/timezones/generate.py /usr/share/zoneinfo
 
 Le cadran continue de compter les secondes entre les synchronisations ; aucune requête réseau n’est envoyée à chaque seconde. Seules les aiguilles et les chiffres sont redessinés pendant son affichage.
 
-## Bouton tactile TTP223
+## Bouton tactile TTP223 (cible LOLIN)
 
 Le module TTP223 délivre un niveau `HIGH` tant que le pad est touché. Chaque appui confirmé passe au GIF suivant de la liste alphabétique ; après le dernier fichier, la sélection revient au premier.
 
@@ -276,7 +341,7 @@ Les GIF illisibles sont ignorés : le sketch essaie automatiquement le fichier s
 
 ```text
 BuddyOrb/
-├── firmware/BuddyOrb/
+├── firmware/BuddyOrb/         # cible LOLIN S2 Mini
 │   ├── BuddyOrb.ino          # démarrage matériel et boucle Arduino
 │   ├── settings.h           # broches, limites et valeurs par défaut
 │   ├── models.h             # structures de données sans dépendance matérielle
@@ -294,13 +359,24 @@ BuddyOrb/
 │   ├── clock.cpp            # affichage périodique de l’horloge
 │   ├── certificates.h       # racines TLS CoinGecko
 │   └── timezone_rules.h     # table IANA vers POSIX générée
+├── firmware/NiceMCU/          # cible NiceMCU-32S-DEV_2.8IPS
+│   ├── main.cpp              # entrée et bascule diagnostic / tableau de bord
+│   ├── board_config.h        # brochage, rotation, transformation tactile
+│   ├── display.h/.cpp        # ST7789 paysage et rétroéclairage
+│   ├── touch.h/.cpp          # pilote CST816D et mapping portrait → paysage
+│   ├── storage.h/.cpp        # montage microSD et lecture de /config.json
+│   ├── diagnostic.h/.cpp     # page de diagnostic 320 × 240
+│   └── dashboard.h/.cpp      # total CHF, cartes BTC/ETH, tâche réseau
+├── firmware/lolin_entry.cpp   # entrée PlatformIO de la LOLIN (inclut le .ino)
 ├── assets/gifs/             # animations à copier à la racine de la SD
 ├── docs/ui-preview/         # aperçus avec données fictives
 ├── tests/native/            # tests compilés contre les vrais modules
 ├── tools/                   # rendu sur ordinateur et génération des fuseaux
-├── platformio.ini           # cible LOLIN S2 Mini et dépendances épinglées
+├── platformio.ini           # environnements lolin_s2_mini et nicemcu-32s-dev
 └── config.example.json      # modèle à copier sur la SD
 ```
+
+La cible NiceMCU réutilise la logique pure de `firmware/BuddyOrb` (`logic.cpp`, `config_logic.cpp`, `state.cpp`) et les requêtes CoinGecko (`crypto.cpp`, `network.cpp`). Les modules matériels de la LOLIN (GC9A01, TTP223, AnimatedGIF, `render.cpp`, `input.cpp`, `gif_player.cpp`) ne sont pas compilés dans son environnement, et inversement. Le fichier `firmware/lolin_entry.cpp` permet à PlatformIO de compiler le sketch `.ino` historique sans le dupliquer dans l’IDE Arduino.
 
 Les fonctions de validation, de calcul et d’anti-rebond n’accèdent pas au matériel. Les tests les compilent directement, ainsi que les modules de transition de l’horloge et du lecteur GIF avec des périphériques simulés. Le générateur d’aperçus utilise le même `render.cpp` que l’ESP32.
 
@@ -311,13 +387,118 @@ L’anti-rebond exige maintenant un signal stable pendant 60 ms. Un appui pendan
 ## Compilation et téléversement avec PlatformIO
 
 ```bash
+# Compiler les deux cibles
 pio run -e lolin_s2_mini
+pio run -e nicemcu-32s-dev
+
+# Ports disponibles
 pio device list
+
+# Téléverser la LOLIN S2 Mini (exemple)
 pio run -e lolin_s2_mini -t upload --upload-port /dev/ttyACM0
+
+# Téléverser la NiceMCU (exemple, port USB série de la carte)
+pio run -e nicemcu-32s-dev -t upload --upload-port /dev/ttyUSB0
+
+# Moniteur série à 115200 bauds
 pio device monitor -e lolin_s2_mini --port /dev/ttyACM0
+pio device monitor -e nicemcu-32s-dev --port /dev/ttyUSB0
 ```
 
-La cible est la **LOLIN S2 Mini**, avec ESP32 Arduino 2.0.14 et C++17. `platformio.ini` fixe les versions du support ESP32 et des bibliothèques utilisées. La première compilation télécharge ces dépendances. Les fichiers de compilation restent dans `.pio/`, ignoré par Git. Remplacez `/dev/ttyACM0` par le port détecté (par exemple `COM9` sous Windows). Aucun mot de passe Wi-Fi n’est compilé dans le firmware.
+Les deux environnements sont volontairement séparés :
+
+| Environnement | Carte | PlatformIO | Arduino ESP32 | Rôle |
+|---|---|---|---:|---|
+| `lolin_s2_mini` | LOLIN S2 Mini (ESP32-S2) | `espressif32@6.5.0` | 2.0.14 | cible historique, cycle GIF/crypto/météo/horloge |
+| `nicemcu-32s-dev` | NiceMCU-32S-DEV_2.8IPS (ESP32) | `espressif32@7.0.1` | 2.0.17 | diagnostic + tableau de bord crypto paysage 320 × 240 |
+
+La version PlatformIO/Arduino de la NiceMCU reprend le profil du dépôt officiel (`platform = espressif32 @ 7.0.1`, `board = esp32dev`, `monitor_rts = 0`, `monitor_dtr = 0`). La LOLIN conserve son profil `espressif32@6.5.0` et Arduino 2.0.14. `build_src_filter` garantit que chaque environnement ne compile que ses sources et ses pilotes : la NiceMCU compile ses pilotes ST7789/CST816D/microSD, `logic.cpp`, `config_logic.cpp`, `state.cpp`, `crypto.cpp` et `network.cpp`, mais ni GC9A01A ni AnimatedGIF ; la LOLIN ne compile ni ST7789 ni CST816D.
+
+Tailles mesurées lors de la compilation de référence (sans téléversement) :
+
+| Environnement | RAM | Flash |
+|---|---:|---:|
+| `lolin_s2_mini` | 81 068 octets / 327 680 (24,7 %) | 988 194 octets / 1 310 720 (75,4 %) |
+| `nicemcu-32s-dev` | 49 588 octets / 327 680 (15,1 %) | 1 051 085 octets / 1 310 720 (80,2 %) |
+
+`platformio.ini` fixe les versions du support ESP32 et des bibliothèques utilisées. La première compilation télécharge ces dépendances. Les fichiers de compilation restent dans `.pio/`, ignoré par Git. Remplacez `/dev/ttyACM0` ou `/dev/ttyUSB0` par le port détecté (par exemple `COM9` sous Windows). Aucun mot de passe Wi-Fi n’est compilé dans le firmware et aucun téléversement n’est lancé automatiquement par le build.
+
+## Diagnostic matériel NiceMCU
+
+La cible `nicemcu-32s-dev` démarre par défaut sur une page de diagnostic **paysage 320 × 240**. Tant que le tableau de bord n’a pas été ouvert, elle ne démarre pas le Wi-Fi et ne lit pas les GIF : son but est de valider le matériel avant d’utiliser l’interface crypto. Le bouton `DASH` ouvre le tableau de bord ; le bouton `DIAG` y ramène.
+
+### Contenu de l’écran
+
+- en-tête `BUDDY ORB / DIAGNOSTIC NICEMCU 320x240` ;
+- quatre cibles tactiles numérotées `1` à `4`, près des quatre coins ;
+- barres RVB, rampe de 32 niveaux de gris et trois tailles de police (`FreeSans 9pt`, `12pt`, `18pt`) pour vérifier la lisibilité et les couleurs ;
+- état de la microSD (broche CS et fréquence retenues, taille de la carte) ;
+- état de `/config.json` : absent, illisible, refusé ou lisible, avec le nombre d’octets ;
+- présence du Wi-Fi **sans SSID ni mot de passe** : `WIFI configure (SSID masque)` ou `WIFI non configure` ;
+- nombre de cryptomonnaies lues dans la configuration ;
+- coordonnées tactiles brutes et transformées : `TOUCH brut > ecran` ;
+- boutons `RAZ` (remise à zéro des quatre coins) et `DASH` (ouverture du tableau de bord).
+
+L’état SD et `/config.json` affiché est celui relevé au démarrage. Pour relire un fichier modifié sur la carte, redémarrez la carte.
+
+### Test sur la carte
+
+1. Insérez une microSD FAT32 contenant un `config.json` valide à la racine (facultatif : le diagnostic fonctionne aussi sans carte).
+2. Téléversez l’environnement `nicemcu-32s-dev` avec la commande ci-dessus, puis ouvrez le moniteur série à **115200 bauds**.
+3. Vérifiez sur l’écran : les barres RVB, la rampe de gris, les trois tailles de texte et les quatre numéros de coin. L’image doit être droite, en 320 × 240, sans décalage.
+4. Touchez successivement les quatre cibles `1`, `2`, `3`, `4`. Chaque cible passe au vert et le moniteur affiche `TOUCH COIN n OK` avec les coordonnées brutes et transformées. Après les quatre : `TACTILE 4/4 OK`.
+5. Vérifiez la ligne `SD` : `SD OK CS5 ...` ou `SD OK CS27 ...`. Le firmware essaie CS 5 puis CS 27, à 10 MHz puis 4 MHz.
+6. Vérifiez la ligne `CFG` : `CFG OK n octets` si `/config.json` est lisible et valide. Le moniteur indique aussi `WiFi configure (SSID masque)` ou `WiFi non configure` ; aucun identifiant Wi-Fi n’est affiché.
+7. Retirez la carte et redémarrez : la page doit afficher `SD ECHEC` et `CFG non verifie`, sans blocage.
+8. Si un coin ne réagit pas au bon endroit, relevez la ligne `TOUCH brut > ecran` et ajustez les constantes `kTouchSwapXY`, `kTouchInvertX`, `kTouchInvertY` dans [`firmware/NiceMCU/board_config.h`](firmware/NiceMCU/board_config.h), puis recompilez. Si l’image est à l’envers, passez `kDisplayRotation` de `1` à `3` et utilisez `kTouchSwapXY=true`, `kTouchInvertX=false`, `kTouchInvertY=true` ; si les couleurs sont inversées, passez `kDisplayInvert` à `false`.
+
+La transformation tactile par défaut suit la rotation 90 de LVGL utilisée par l’exemple officiel : `x_ecran = 319 - y_brut`, `y_ecran = x_brut`. Elle est vérifiée par le test des quatre coins ; un build réussi ne valide que la compilation, pas le câblage.
+
+**Critère d’acceptation du portage :** l’écran, les quatre coins tactiles et le montage de la microSD (avec `/config.json` lisible) ont été vérifiés sur la carte. Tant que ces vérifications n’ont pas été faites physiquement, le portage reste « compilé mais non validé matériellement ».
+
+## Tableau de bord crypto NiceMCU
+
+Le tableau de bord est accessible depuis le diagnostic par le bouton `DASH`. Le bouton `DIAG` du tableau de bord ramène au diagnostic. Par défaut, la carte démarre sur le diagnostic (`BUDDY_BOOT_DASHBOARD=0`) tant que le portage n’a pas été validé sur la carte.
+
+### Contenu
+
+- **Total portefeuille** en CHF, calculé comme `quantite BTC × prix BTC + quantite ETH × prix ETH`.
+- **Carte tactile BTC** et **carte tactile ETH** : cours CHF et variation 24 h signée, ambre pour BTC et bleu lavande pour ETH. Un appui ouvre une fiche avec les prix CHF/USD et la quantité ; `Retour` revient au tableau de bord.
+- Pied de page : âge de la dernière mise à jour, mention `En cache` si nécessaire et état réseau **sans SSID ni mot de passe**. Les mises à jour ne réinitialisent pas tout l’écran.
+- Si une quantité manque, le total affiche **« Portefeuille a configurer »**. Si les quantités sont renseignées mais qu’un cours manque, il affiche **« Total incomplet »** ; un prix indisponible est remplacé par `--`.
+- Les erreurs SD ou de configuration sont prioritaires : carte indisponible, fichier absent/illisible, JSON invalide ou configuration refusée, avec une consigne de correction. La lecture de la SD est contrôlée toutes les 5 secondes dans la tâche réseau ; une requête HTTPS en cours peut retarder ce contrôle. Après correction de la SD ou du fichier, redémarrez pour recharger la configuration.
+- Le Wi-Fi affiche une connexion en cours pendant les 15 premières secondes, puis une indisponibilité si la connexion échoue. L’alerte s’efface au rétablissement du lien. Les cours encore disponibles restent affichés en cache.
+
+### Chargement et rafraîchissement
+
+- Les quantités sont lues dans `quantites.bitcoin` et `quantites.ethereum` de `/config.json` au démarrage.
+- Le tableau de bord complète automatiquement la liste `cryptos` avec BTC et ETH pour la requête CoinGecko.
+- Après un rafraîchissement réussi, le prochain appel est espacé de **5 minutes**. En cas d’échec, la logique existante de `crypto.cpp` s’applique : nouvel essai après 30 secondes, puis pause de 10 minutes après trois échecs. Les cours de plus de 15 minutes ne sont plus considérés comme disponibles.
+- La requête réseau et le TLS s’exécutent dans une **tâche FreeRTOS séparée** (cœur 0), avec un snapshot transmis par file à l’interface (cœur 1). Un délai réseau ne bloque donc pas le tactile ; l’écran continue d’afficher le dernier snapshot connu.
+
+### Activer le démarrage sur le tableau de bord
+
+Après validation des trois vérifications matérielles, ajoutez le drapeau suivant aux `build_flags` de `nicemcu-32s-dev` dans `platformio.ini` :
+
+```ini
+  -DBUDDY_BOOT_DASHBOARD=1
+```
+
+ou recompilez avec :
+
+```bash
+PLATFORMIO_BUILD_FLAGS="-DBUDDY_BOOT_DASHBOARD=1" pio run -e nicemcu-32s-dev
+```
+
+Le diagnostic reste accessible à tout moment par `DIAG`.
+
+### Vérifications sur carte
+
+1. Ouvrir `DASH`, attendre la première ligne `MAJ il y a ... s` et vérifier que le total et les deux cartes affichent des valeurs cohérentes.
+2. Toucher la carte BTC puis `RETOUR`, puis la carte ETH ; la vue détaillée doit s’ouvrir sans retard.
+3. Vérifier que le prix et le total ne changent qu’après un rafraîchissement réussi (5 minutes) ; l’âge `MAJ` doit continuer à progresser.
+4. Couper le Wi-Fi ou retirer la carte : le tactile et `DIAG` doivent rester réactifs ; le total doit passer à **« Total incomplet »** si les prix ne sont plus disponibles.
+5. Vérifier qu’aucun SSID ni mot de passe n’apparaît à l’écran ou dans le moniteur.
 
 ## Dépannage
 
@@ -386,10 +567,20 @@ La cible est la **LOLIN S2 Mini**, avec ESP32 Arduino 2.0.14 et C++17. `platform
 - Utiliser une carte microSD plus rapide.
 - Garder le GIF à `240 × 240 px` maximum.
 
+### Cible NiceMCU : écran, tactile ou SD
+
+- **Écran noir :** vérifier que le rétroéclairage GPIO 25 est bien piloté (le firmware le passe à l’état haut). Si l’image est à l’envers, changer `kDisplayRotation` (`1` ↔ `3`) dans `firmware/NiceMCU/board_config.h`. Si les couleurs sont inversées, passer `kDisplayInvert` à `false`.
+- **Tactile décalé ou inversé :** le firmware affiche les coordonnées brutes et transformées. Ajuster `kTouchSwapXY`, `kTouchInvertX` et `kTouchInvertY`. Le reset partagé GPIO 2 doit être pulsé avant l’initialisation ; c’est fait par `displayBegin()`.
+- **SD non montée :** le firmware essaie CS 5 (connecteur TF intégré, schéma V2.0) puis CS 27 (connecteur SPI externe, manuel V2.0), à 10 MHz puis 4 MHz. Vérifier le format FAT32, réinsérer la carte, tester une autre carte. La détection d’insertion n’est pas câblée.
+- **`/config.json` refusé :** le fichier doit être un objet JSON valide avec `latitude` et `longitude` numériques. Le diagnostic affiche la raison abrégée et le moniteur donne le détail ; aucun contenu du fichier n’est affiché.
+- **« Portefeuille a configurer » :** vérifier `quantites.bitcoin` et `quantites.ethereum` dans `/config.json`, puis redémarrer. **« Total incomplet » :** les quantités sont présentes, mais un cours manque ; attendre un rafraîchissement réussi. Les cartes restent accessibles.
+- **Le tableau de bord ne se met pas à jour :** le rafraîchissement réussi est espacé de 5 minutes. Après un échec, la logique existante réessaie après 30 s puis 10 minutes. Le tactile reste utilisable pendant l’attente ; `DIAG` reste accessible.
+- **Wi-Fi :** la page de diagnostic seule ne démarre pas le réseau. Le tableau de bord démarre le Wi-Fi uniquement si `wifi_ssid` est renseigné. Ni l’écran ni le moniteur n’affichent le SSID ou le mot de passe.
+
 ## Notes techniques
 
-- L’écran est initialisé à `40 MHz`.
-- La carte SD est initialisée à `10 MHz`.
+- Sur la LOLIN, l’écran GC9A01 est initialisé à `40 MHz` et la carte SD à `10 MHz`.
+- Sur la NiceMCU, le ST7789 est réglé à `24 MHz` pour les transferts et la carte SD à `10 MHz` (repli à `4 MHz`).
 - Jusqu’à 32 GIF éligibles sont retenus au démarrage, puis triés par nom.
 - Le bouton TTP223 est lu en digital avec un anti-rebond de `60 ms`.
 - Le délai entre deux images est géré par le sketch pour rester réactif au bouton tactile.
@@ -398,6 +589,11 @@ La cible est la **LOLIN S2 Mini**, avec ESP32 Arduino 2.0.14 et C++17. `platform
 - La météo est mise en cache 10 minutes. Elle utilise la même requête Open-Meteo que la résolution du fuseau (coordonnées configurées transmises en HTTP).
 - Les cours des cryptomonnaies proviennent de CoinGecko en HTTPS (racines ISRG Root X1/X2, heure synchronisée par NTP), via une requête groupée au plus par minute pendant les fenêtres crypto. L’âge affiché vient du timestamp CoinGecko ; les valeurs de plus de 15 minutes ne sont plus affichées.
 - Le rendu utilise `drawRGBBitmap()` ligne par ligne pour limiter la mémoire utilisée.
+- La cible NiceMCU utilise deux bus SPI distincts : VSPI pour le ST7789 (MOSI 13, SCLK 14) et HSPI pour la microSD (MOSI 23, MISO 19, SCLK 18). Le reset GPIO 2 est commun à l’écran et au tactile.
+- Le pilote `Adafruit_ST7789` initialise le panneau à sa fréquence par défaut (32 MHz) puis les transferts sont réglés à **24 MHz**, la valeur du profil officiel. Le rétroéclairage GPIO 25 est actif haut.
+- La page de diagnostic NiceMCU réutilise `appliquerConfiguration()` de la cible LOLIN : un `/config.json` valide y produit le même état (`config`, `cryptos`, `nombreCryptos`) sans connexion réseau.
+- Le tableau de bord NiceMCU calcule le total sur les deux cartes BTC + ETH. Les quantités viennent de `quantites` ; le réseau tourne dans une tâche FreeRTOS séparée et l’interface ne lit que des snapshots par file, sans bloquer le tactile.
+- Après un rafraîchissement réussi, le tableau de bord impose 5 minutes entre deux appels CoinGecko ; les échecs conservent la temporisation existante de `crypto.cpp` (30 s puis 10 min après trois échecs).
 
 ## Vérification des cours et de l’heure sur ordinateur
 
@@ -411,7 +607,7 @@ python3 tests/run.py --arduinojson /chemin/vers/ArduinoJson
 
 Les tests de configuration couvrent les types invalides, la compatibilité des clés historiques, les doublons et les durées bornées. Ceux du lecteur GIF et du bouton couvrent les erreurs de décodage, la dernière image et les rebonds. Les tests du cadran couvrent aussi les changements d’heure en Suisse, les décalages fractionnaires, les fuseaux de l’hémisphère sud, le fonctionnement sans écran météo et l’expiration du décalage de secours.
 
-Les cinq suites utilisent `g++`, Python et ArduinoJson **7.4.3**. Une fois la bibliothèque disponible, elles ne nécessitent ni réseau ni carte. Elles ne remplacent pas la compilation ESP32-S2 ni un essai sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
+Les six suites utilisent `g++`, Python et ArduinoJson **7.4.3**. Une fois la bibliothèque disponible, elles ne nécessitent ni réseau ni carte. Elles ne remplacent ni la compilation des deux environnements PlatformIO ni un essai sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
 
 ## Licence
 
