@@ -3,7 +3,7 @@
 Buddy Orb est un afficheur **autonome** pour deux cibles :
 
 - **LOLIN S2 Mini (ESP32-S2)** avec écran rond GC9A01 de 240 × 240 pixels : cible historique, cycle GIF → crypto → météo → horloge.
-- **NiceMCU-32S-DEV_2.8IPS (ESP32-D0WD-V3)** avec écran ST7789 240 × 320 en paysage 320 × 240, tactile capacitif CST816D et lecteur microSD intégré : cible de la console crypto de bureau. Elle contient un **tableau de bord crypto** (total CHF + cartes tactiles BTC/ETH) et une **page de diagnostic matériel** (écran, quatre coins tactiles, microSD et `/config.json`). Par défaut, elle démarre sur le diagnostic tant que le portage n’a pas été validé sur la carte ; le bouton `DASH` ouvre le tableau de bord et `DIAG` revient au diagnostic.
+- **NiceMCU-32S-DEV_2.8IPS (ESP32-D0WD-V3)** avec écran ST7789 240 × 320 en paysage 320 × 240, tactile capacitif CST816D et lecteur microSD intégré : cible de la console crypto de bureau. Elle contient un **tableau de bord crypto** (total CHF + cartes tactiles BTC/ETH) et une **page de diagnostic matériel** (écran, quatre coins tactiles, microSD et `/config.json`). Par défaut, elle démarre sur le tableau de bord ; le bouton `DASH` ouvre le tableau de bord et `DIAG` revient au diagnostic.
 
 Le firmware lit les GIF d’une microSD et peut afficher les cours crypto, la météo et l’heure locale sur la cible LOLIN. Aucun bridge, plugin OpenCode ou ordinateur n’est nécessaire après le téléversement. Le tableau de bord NiceMCU ne se connecte au Wi-Fi qu’avec une configuration valide et n’affiche jamais les identifiants Wi-Fi.
 
@@ -14,7 +14,7 @@ Le firmware lit les GIF d’une microSD et peut afficher les cours crypto, la m�
 1. **LOLIN S2 Mini :** câblez l’écran, le lecteur et le bouton selon le [tableau des connexions](#connexions), carte débranchée. **NiceMCU :** utilisez la carte intégrée, sans câblage externe.
 2. Préparez une microSD en FAT32. Pour la LOLIN, copiez au moins un GIF **240 × 240 px** à sa racine. Pour la NiceMCU, copiez [`config.example.json`](config.example.json) ou la variante minimale [`config.exemple.json`](config.exemple.json) sous le nom `config.json` à la racine ; renseignez `quantites.bitcoin` et `quantites.ethereum` pour le tableau de bord.
 3. Téléversez l’environnement correspondant avec [PlatformIO](#compilation-et-téléversement-avec-platformio), méthode de référence. La LOLIN peut aussi être ouverte dans [Arduino IDE](#installation-avec-arduino-ide).
-4. Ouvrez le moniteur série à **115200 bauds**. Sur la LOLIN, vérifiez que la carte SD est détectée et qu’un GIF est chargé. Sur la NiceMCU, vérifiez d’abord l’écran, les quatre coins tactiles et le montage de la microSD (voir [Diagnostic matériel NiceMCU](#diagnostic-matériel-nicemcu)), puis touchez `DASH` pour ouvrir le tableau de bord.
+4. Ouvrez le moniteur série à **115200 bauds**. Sur la LOLIN, vérifiez que la carte SD est détectée et qu’un GIF est chargé. Sur la NiceMCU, touchez `DIAG` et vérifiez les quatre coins tactiles et le montage de la microSD (voir [Diagnostic matériel NiceMCU](#diagnostic-matériel-nicemcu)), puis touchez `DASH` pour ouvrir le tableau de bord.
 
 ## Matériel nécessaire
 
@@ -210,7 +210,7 @@ Les cours sont récupérés auprès de **CoinGecko** (gratuit, sans clé) et aff
 
 Chaque entrée possède un identifiant CoinGecko (`id`) obligatoire ; `nom`, `symbole`, `couleur` et `display` sont optionnels. Pour les cryptos courantes (Bitcoin, Ethereum, Solana, Cardano, Dogecoin, XRP, Litecoin, Polkadot, Chainlink, BNB, Tether, TRON), le nom, le symbole et la couleur sont fournis automatiquement. Les durées d’affichage se règlent avec `display` (secondes, `30` par défaut, `0` désactive la fenêtre correspondante).
 
-La requête utilise **HTTPS** avec validation des racines Let’s Encrypt (ISRG Root X1/X2) et une synchronisation NTP de l’heure, nécessaire à la vérification du certificat. Aucune donnée personnelle n’est envoyée. La requête `/simple/price` regroupe les identifiants des fenêtres actives, avec `include_last_updated_at=true` et `precision=full`. Les prix non numériques, nuls, négatifs ou datés de plus de 15 minutes sont rejetés. Après une erreur, les cours précédents restent affichables jusqu’à cette limite, avec leur âge réel. Le délai de nouvel essai est de 30 secondes, puis 10 minutes après 3 échecs consécutifs. Une réponse HTTP 429 impose un délai partagé selon `Retry-After` (1 minute à 1 heure ; 10 minutes si absent).
+La requête utilise **HTTPS** avec validation des racines Let’s Encrypt (ISRG Root X1/X2) et une synchronisation NTP de l’heure, nécessaire à la vérification du certificat. Aucune donnée personnelle n’est envoyée. La requête `/simple/price` regroupe les identifiants des fenêtres actives, avec `include_last_updated_at=true` et `precision=full`. Les prix non numériques, nuls, négatifs ou datés de plus de 15 minutes sont rejetés. Après une erreur, les cours précédents restent affichables jusqu’à cette limite, avec leur âge réel. Le délai de nouvel essai est de 30 secondes, puis 10 minutes après 3 échecs consécutifs. Une réponse HTTP 429 impose un délai partagé selon `Retry-After` (minimum 1 minute ; 10 minutes si absent).
 
 Il s’agit d’une interrogation périodique de l’API, dont les réponses sont elles-mêmes mises en cache par CoinGecko, pas d’un flux boursier instantané. [Documentation CoinGecko : fraîcheur des cours](https://support.coingecko.com/articles/7785031254-how-can-i-determine-if-the-pricing-data-for-the-coin-is-outdated-or-stale). La configuration existante, y compris `ripple` pour XRP et `cardano` pour ADA, reste compatible.
 
@@ -295,7 +295,7 @@ La météo est mise en cache 10 minutes : si plusieurs GIF s’enchaînent rapid
 Notes :
 
 - l’ESP32-S2 se connecte en WiFi station au démarrage, en arrière-plan : le premier GIF démarre sans attendre le réseau ;
-- le firmware transmet les **coordonnées configurées** à Open-Meteo en **HTTP non chiffré**, pour la météo et le fuseau du cadran, même si la fenêtre météo est désactivée mais que le cadran utilise le réseau. Des coordonnées approximatives de votre ville suffisent en général ;
+- le firmware transmet les **coordonnées configurées** à Open-Meteo en **HTTPS avec validation TLS après synchronisation NTP**, pour la météo et le fuseau du cadran, même si la fenêtre météo est désactivée mais que le cadran utilise le réseau. Des coordonnées approximatives de votre ville suffisent en général ;
 - le mot de passe Wi-Fi reste en clair dans `config.json` sur la microSD. Ne partagez pas ce fichier ni la carte s’ils contiennent vos identifiants.
 
 ## Cadran horaire local
@@ -425,7 +425,7 @@ Tailles mesurées lors de la compilation de référence (sans téléversement) :
 
 ## Diagnostic matériel NiceMCU
 
-La cible `nicemcu-32s-dev` démarre par défaut sur une page de diagnostic **paysage 320 × 240**. Tant que le tableau de bord n’a pas été ouvert, elle ne démarre pas le Wi-Fi et ne lit pas les GIF : son but est de valider le matériel avant d’utiliser l’interface crypto. Le bouton `DASH` ouvre le tableau de bord ; le bouton `DIAG` y ramène.
+Touchez `DIAG` pour ouvrir le diagnostic paysage 320 × 240 et `DASH` pour revenir au tableau de bord. La tâche réseau reste active.
 
 ### Contenu de l’écran
 
@@ -458,7 +458,7 @@ La transformation tactile par défaut suit la rotation 90 de LVGL utilisée par 
 
 ## Tableau de bord crypto NiceMCU
 
-Le tableau de bord est accessible depuis le diagnostic par le bouton `DASH`. Le bouton `DIAG` du tableau de bord ramène au diagnostic. Par défaut, la carte démarre sur le diagnostic (`BUDDY_BOOT_DASHBOARD=0`) tant que le portage n’a pas été validé sur la carte.
+Le tableau de bord est accessible depuis le diagnostic par le bouton `DASH`. Le bouton `DIAG` du tableau de bord ramène au diagnostic. La cible PlatformIO active `BUDDY_BOOT_DASHBOARD=1`.
 
 ### Contenu
 
@@ -473,7 +473,7 @@ Le tableau de bord est accessible depuis le diagnostic par le bouton `DASH`. Le 
 
 Chaque bougie représente 30 minutes. La mèche relie le plus bas au plus haut, et le corps relie l’ouverture à la clôture. Les cartes montrent jusqu’à 12 heures et les fiches jusqu’à 24 heures. Sur les fiches, B et H donnent les extrêmes de la période et « Fin » indique le temps écoulé depuis la dernière clôture. Le balayage lumineux est décoratif.
 
-Après la mise à jour des prix, la carte interroge séparément les [historiques CoinGecko](https://docs.coingecko.com/reference/coins-id-ohlc) de BTC et ETH environ deux fois par heure. Si un historique échoue, la carte garde le dernier graphique en mémoire avec la mention « Bougies en cache ». Sans historique valide, elle affiche une grille sans données. Aucun réglage supplémentaire dans `config.json` n’est nécessaire.
+Après la mise à jour des prix, la carte interroge séparément les [historiques CoinGecko](https://docs.coingecko.com/reference/coins-id-ohlc) de BTC et ETH environ deux fois par heure. Une série complète comporte 48 clôtures consécutives. La dernière doit dater de 60 minutes au plus à réception. Après erreur ou perte Wi-Fi, chaque graphique conserve sa série avec CACHE et son âge en minutes. Après 60 minutes, CACHE apparaît aussi sans erreur. Au-delà de 120 minutes depuis la dernière clôture, quatre périodes manquent et la carte affiche « Historique indisponible ». Les cours expirent indépendamment après 15 minutes. Le pied indique l'âge du plus ancien cours disponible.
 
 ### Chargement et rafraîchissement
 
@@ -481,22 +481,6 @@ Après la mise à jour des prix, la carte interroge séparément les [historique
 - Le tableau de bord complète automatiquement la liste `cryptos` avec BTC et ETH pour la requête CoinGecko.
 - Après un rafraîchissement réussi, le prochain appel est espacé de **5 minutes**. En cas d’échec, la logique existante de `crypto.cpp` s’applique : nouvel essai après 30 secondes, puis pause de 10 minutes après trois échecs. Les cours de plus de 15 minutes ne sont plus considérés comme disponibles.
 - La requête réseau et le TLS s’exécutent dans une **tâche FreeRTOS séparée** (cœur 0), avec un snapshot transmis par file à l’interface (cœur 1). Un délai réseau ne bloque donc pas le tactile ; l’écran continue d’afficher le dernier snapshot connu.
-
-### Activer le démarrage sur le tableau de bord
-
-Après validation des trois vérifications matérielles, ajoutez le drapeau suivant aux `build_flags` de `nicemcu-32s-dev` dans `platformio.ini` :
-
-```ini
-  -DBUDDY_BOOT_DASHBOARD=1
-```
-
-ou recompilez avec :
-
-```bash
-PLATFORMIO_BUILD_FLAGS="-DBUDDY_BOOT_DASHBOARD=1" pio run -e nicemcu-32s-dev
-```
-
-Le diagnostic reste accessible à tout moment par `DIAG`.
 
 ### Vérifications sur carte
 
@@ -592,7 +576,7 @@ Le diagnostic reste accessible à tout moment par `DIAG`.
 - Le délai entre deux images est géré par le sketch pour rester réactif au bouton tactile.
 - Après `animetedGif` lectures, le firmware affiche les fenêtres activées dans cet ordre : cryptos, météo, cadran.
 - La configuration WiFi, la position, le nombre de lectures par GIF, la liste des cryptos et les durées d’affichage sont lues dans `/config.json` sur la carte SD au démarrage.
-- La météo est mise en cache 10 minutes. Elle utilise la même requête Open-Meteo que la résolution du fuseau (coordonnées configurées transmises en HTTP).
+- La météo est mise en cache 10 minutes. Elle utilise la même requête Open-Meteo que la résolution du fuseau (coordonnées configurées transmises en HTTPS).
 - Les cours des cryptomonnaies proviennent de CoinGecko en HTTPS (racines ISRG Root X1/X2, heure synchronisée par NTP), via une requête groupée au plus par minute pendant les fenêtres crypto. L’âge affiché vient du timestamp CoinGecko ; les valeurs de plus de 15 minutes ne sont plus affichées.
 - Le rendu utilise `drawRGBBitmap()` ligne par ligne pour limiter la mémoire utilisée.
 - La cible NiceMCU utilise deux bus SPI distincts : VSPI pour le ST7789 (MOSI 13, SCLK 14) et HSPI pour la microSD (MOSI 23, MISO 19, SCLK 18). Le reset GPIO 2 est commun à l’écran et au tactile.

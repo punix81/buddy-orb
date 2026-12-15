@@ -36,10 +36,7 @@ bool assurerWiFi(uint16_t delaiMaxMs) {
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.printf(
-      "WiFi connecte : %s\n",
-      WiFi.localIP().toString().c_str()
-    );
+    Serial.println("WiFi connecte.");
     return true;
   }
 

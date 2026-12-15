@@ -18,6 +18,7 @@
 #include "touch.h"
 #include "status.h"
 #include "candles.h"
+#include "service.h"
 
 namespace {
 
@@ -71,7 +72,7 @@ struct DashboardSnapshot {
   double ethVariation = 0.0;
   double total = 0.0;
   bool totalComplet = false;
-  uint32_t derniereMajMs = 0;
+  uint32_t source[2]{};
   char etat[24] = "";
 };
 
@@ -85,7 +86,6 @@ QueueHandle_t fileSnapshots = nullptr;
 DashboardSnapshot snapshot;
 bool snapshotValide = false;
 uint32_t versionPubliee = 0;
-uint32_t derniereMajMs = 0;
 Vue vue = Vue::Dashboard;
 bool dernierePression = false;
 uint32_t derniereLectureMs = 0;
@@ -131,7 +131,9 @@ void publierSnapshot(StorageIssue stockage) {
   s.totalComplet = s.btcDisponible && s.ethDisponible &&
     s.btcQuantite >= 0.0 && s.ethQuantite >= 0.0;
   s.total = s.totalComplet ? s.btcValeur + s.ethValeur : 0.0;
-  s.derniereMajMs = derniereMajMs;
+  s.source[0] = btc ? btc->sourceTimestamp : 0;
+  s.source[1] = eth ? eth->sourceTimestamp : 0;
+  s.totalComplet = s.totalComplet && isfinite(s.total);
   strlcpy(s.etat, cryptoEtat, sizeof(s.etat));
 
   if (fileSnapshots != nullptr) {
@@ -141,7 +143,12 @@ void publierSnapshot(StorageIssue stockage) {
 
 QueueHandle_t queues[2]{};
 
+NetworkService service;
 void tacheReseau(void*) {
+  demarrerWiFi();
+  static History saved[2];
+  bool spotReceived = false;
+  uint32_t pausedAt = 0, pause = 0;
   uint32_t lastChart = 0, interval = 0;
   int asset = 0;
   StorageIssue stockage = storageInitialIssue(storageStatus());
@@ -165,29 +172,38 @@ void tacheReseau(void*) {
       continue;
     }
 
+    if (millis() - pausedAt < pause) {
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      continue;
+    }
+    pause = 0;
     const uint32_t tentativeAvant = cryptoDerniereTentativeMs;
     const bool ok = recupererCryptos();
     const bool tentative = cryptoDerniereTentativeMs != tentativeAvant;
     if (ok) {
       // Le tableau de bord rafraichit toutes les cinq minutes apres un succes.
       cryptoDelaiTentativeMs = REFRESH_MS;
-      derniereMajMs = millis();
+      spotReceived = true;
     }
     if (ok || tentative) {
       publierSnapshot(stockage);
     }
     // Stagger the two histories. Spot quotes and their backoff take priority.
-    if (!queues[asset]) asset ^= 1;
-    if (!tentative && derniereMajMs && !cryptoErreurReseau &&
+    if (!tentative && spotReceived && !cryptoErreurReseau &&
         millis()-lastChart >= interval && WiFi.status() == WL_CONNECTED &&
-        heureSynchronisee() && queues[asset]) {
-      History h{};
-      int code = fetchHistory(asset == 0, h);
-      if (code != 200) h.count = 0;
+        heureSynchronisee() && millis()-cryptoDerniereTentativeMs < REFRESH_MS-30000) {
+      History& h = saved[asset];
+      int code = fetchHistory(asset == 0, h, pause);
+      pausedAt = millis();
+      h.record(code);
+      h.expire(time(nullptr));
       xQueueOverwrite(queues[asset], &h);
       asset ^= 1;
-      lastChart = millis();
-      interval = code == 429 ? 1800000UL : asset ? 5000UL : 1795000UL;
+      lastChart = pausedAt;
+      interval = asset ? 5000UL : 1795000UL;
+      Serial.printf("Reseau: pile libre min %u, heap min %u, bloc max %u octets.\n",
+                    unsigned(uxTaskGetStackHighWaterMark(nullptr)),
+                    unsigned(ESP.getMinFreeHeap()), unsigned(ESP.getMaxAllocHeap()));
     }
     vTaskDelay(pdMS_TO_TICKS(1000));
   }
@@ -277,13 +293,14 @@ WifiState wifiEtat(const DashboardSnapshot& s) {
 }
 
 StatusMessage statutInterface(const DashboardSnapshot& s) {
+  if (service.failed && s.stockage == StorageIssue::None)
+    return {"Echec tache reseau", "Memoire insuffisante - reessai 30 s", true, false};
   return dashboardStatus(s.stockage, wifiEtat(s), s.etat);
 }
 
 constexpr uint16_t CYAN = 0x2FDF, PINK = 0xF278;
 constexpr Rect PLOT = {12, 119, 296, 76};
 History charts[2]{};
-bool failed[2]{};
 uint32_t animationMs = 0;
 bool showChase = false;
 uint8_t phase = 0, revealed = 0;
@@ -352,8 +369,11 @@ void chartFrame(int i) {
   for (int y = 0; y < r.h; y += (r.h+2)/3)
     tft.drawFastHLine(r.x, r.y+y, r.w, FILET);
   if (!charts[i].count) {
-    const char* label = failed[i] || !snapshot.wifiConfiguree || statutInterface(snapshot).alert ? "OHLC indisponible" : "Bougies 30 min...";
-    texteAjuste(label, r.x+6, r.y+r.h/2-6, r.w-12, 12, GRIS, CARTE);
+    const char* label = "Historique indisponible";
+    if (r.w < 138) {
+      texteAjuste("Historique",r.x,r.y+r.h/2-9,r.w,8,GRIS,CARTE);
+      texteAjuste("indisponible",r.x,r.y+r.h/2+1,r.w,8,GRIS,CARTE);
+    } else texteAjuste(label,r.x,r.y+r.h/2-6,r.w,12,GRIS,CARTE);
   } else {
     drawBars(i, 0, revealed);
   }
@@ -463,18 +483,27 @@ void dessinerPied(const DashboardSnapshot& s) {
       texteAjuste(buf,207,197,101,12,CYAN,FOND,nullptr,true);
     } else texteAjuste("",12,197,296,12,GRIS,FOND);
   }
-  bool stale = false;
+  uint32_t now = time(nullptr);
+  uint32_t oldest = 0;
+  if (s.btcDisponible) oldest = s.source[0];
+  if (s.ethDisponible && (!oldest || s.source[1] < oldest)) oldest = s.source[1];
+  bool offline = wifiEtat(s) != WifiState::Connected;
+  bool cache = oldest && (offline || strcmp(s.etat,"OK"));
+  uint32_t age = now > oldest ? now-oldest : 0;
+  if (oldest)
+    snprintf(buf,sizeof(buf),"Cours %lu%s%s",(unsigned long)(age<60 ? age : age/60),
+             age<60 ? "s" : "m",cache ? " CACHE" : "");
+  else strlcpy(buf,"Cours --",sizeof(buf));
   for (int i=0; i<2; ++i) {
     if (vue != Vue::Dashboard && (vue == Vue::DetailEthereum) != bool(i)) continue;
-    if (charts[i].count && (failed[i] || time(nullptr) > charts[i].end+3600)) stale = true;
+    const auto& h = charts[i];
+    if (h.count && (offline || h.failed || h.age(now)>3600)) {
+      size_t n = strlen(buf);
+      snprintf(buf+n,sizeof(buf)-n," %s CACHE %lum",i ? "ETH" : "BTC",
+               (unsigned long)(h.age(now)/60));
+    }
   }
-  bool cache = (s.btcDisponible || s.ethDisponible) && (wifiEtat(s) != WifiState::Connected || strcmp(s.etat,"OK"));
-  uint32_t age = (millis()-s.derniereMajMs)/1000;
-  if (s.derniereMajMs)
-    snprintf(buf,sizeof(buf),"Cours %lu %s%s%s",(unsigned long)(age<60 ? age : age/60),
-             age<60 ? "s" : "min",cache ? " / En cache" : "",stale ? " / Bougies en cache" : "");
-  else strlcpy(buf,"Cours --",sizeof(buf));
-  texteAjuste(status.alert && !cache && vue != Vue::Dashboard ? status.action : buf,
+  texteAjuste(buf,
               12,211,296,10,GRIS,FOND);
   if (status.title[0] || !showChase)
     texteAjuste(status.title,12,222,296,18,status.alert ? PINK : CYAN,FOND,&FreeSansBold9pt7b);
@@ -514,9 +543,13 @@ void dessinerVue(bool cadre = true) {
 void readCharts() {
   for (int i=0; i<2; ++i) {
     History next;
-    if (!queues[i] || !xQueueReceive(queues[i],&next,0)) continue;
-    failed[i] = !next.count;
-    if (next.count) charts[i] = next;
+    bool received = queues[i] && xQueueReceive(queues[i],&next,0);
+    bool redraw = received && (!next.failed || next.end != charts[i].end);
+    if (received) {
+      redraw |= next.count != charts[i].count;
+      charts[i] = next;
+    }
+    if (!charts[i].expire(time(nullptr)) && !redraw) continue;
     if (vue != Vue::Dashboard && (vue == Vue::DetailEthereum) != bool(i)) continue;
     revealed = 0;
     chartFrame(i);
@@ -530,16 +563,30 @@ void lireSnapshot() {
   }
   DashboardSnapshot nouveau;
   if (xQueuePeek(fileSnapshots, &nouveau, 0) == pdTRUE) {
+    if (snapshotValide && nouveau.version == snapshot.version) return;
     snapshot = nouveau;
     snapshotValide = true;
   }
 }
 
+bool expirePrices() {
+  uint32_t now = time(nullptr);
+  bool expired = false;
+  for (int i=0; i<2; ++i) {
+    bool& available = i ? snapshot.ethDisponible : snapshot.btcDisponible;
+    if (available && (now > snapshot.source[i]+CRYPTO_MAX_AGE_MS/1000 ||
+                      now+60 < snapshot.source[i])) {
+      available = false;
+      snapshot.totalComplet = false;
+      expired = true;
+    }
+  }
+  return expired;
+}
+
 void afficherResumeSerie() {
   Serial.println();
   Serial.println("--- Tableau de bord crypto NiceMCU ---");
-  Serial.printf("Quantites : BTC=%.8g, ETH=%.8g ; rafraichissement=5 min.\n",
-                config.quantiteBitcoin, config.quantiteEthereum);
   Serial.println("Le reseau s'execute dans une tache separee : le tactile ne bloque pas.");
   Serial.println("Aucun SSID ni mot de passe WiFi n'est affiche.");
 }
@@ -547,27 +594,14 @@ void afficherResumeSerie() {
 }  // namespace
 
 void dashboardStartNetwork() {
-  static bool demarre = false;
-  if (demarre) {
-    return;
-  }
-  demarre = true;
-
-  debutConnexionMs = millis();
-  demarrerWiFi();
-  fileSnapshots = xQueueCreate(1, sizeof(DashboardSnapshot));
-  if (fileSnapshots == nullptr) {
-    Serial.println("Dashboard : impossible de creer la file de snapshots.");
-    return;
-  }
-  for (int i=0; i<2; ++i) {
-    queues[i] = xQueueCreate(1, sizeof(History));
-    failed[i] = !queues[i];
-  }
-  if (xTaskCreatePinnedToCore(tacheReseau, "crypto", 16384, nullptr, 1,
-                              nullptr, 0) != pdPASS) {
-    Serial.println("Dashboard : impossible de creer la tache reseau.");
-  }
+  service.start(millis(), fileSnapshots, queues,
+    [](bool chart) { return xQueueCreate(1, chart ? sizeof(History) : sizeof(DashboardSnapshot)); },
+    [] {
+      debutConnexionMs = millis();
+      return xTaskCreatePinnedToCore(tacheReseau, "crypto", 16384, nullptr, 1,
+                                     nullptr, 0) == pdPASS;
+    },
+    [](QueueHandle_t q) { vQueueDelete(q); });
 }
 
 void dashboardBegin() {
@@ -586,6 +620,8 @@ void dashboardBegin() {
     snapshot.btcQuantite = config.quantiteBitcoin;
     snapshot.ethQuantite = config.quantiteEthereum;
   }
+  expirePrices();
+  for (auto& h : charts) h.expire(time(nullptr));
   dessinerVue();
   afficherResumeSerie();
 }
@@ -596,6 +632,7 @@ bool dashboardUpdate() {
   }
   derniereLectureMs = millis();
 
+  if (service.failed) dashboardStartNetwork();
   readCharts();
   animate();
   const TouchPoint point = touchRead();
@@ -626,7 +663,7 @@ bool dashboardUpdate() {
   }
 
   lireSnapshot();
-  if (snapshotValide && snapshot.version != derniereVersionAffichee) {
+  if (expirePrices() || (snapshotValide && snapshot.version != derniereVersionAffichee)) {
     derniereVersionAffichee = snapshot.version;
     dessinerVue(false);
     dernierAgeAfficheMs = millis();

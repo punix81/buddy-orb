@@ -1,11 +1,12 @@
 #include <Arduino.h>
-#include <HTTPClient.h>
+#include "http_body.h"
 #include <WiFiClientSecure.h>
 #include "certificates.h"
 #include "candles.h"
+#include "retry.h"
 
 // One request at a time, after the spot quotes. Keep chart errors separate.
-int fetchHistory(bool btc, History& result) {
+int fetchHistory(bool btc, History& result, uint32_t& retry) {
   WiFiClientSecure client;
   client.setCACert(CA_ISRG);
   HTTPClient http;
@@ -15,11 +16,15 @@ int fetchHistory(bool btc, History& result) {
   snprintf(url, sizeof(url), "https://api.coingecko.com/api/v3/coins/%s/ohlc?vs_currency=chf&days=1",
            btc ? "bitcoin" : "ethereum");
   if (!http.begin(client, url)) return -1;
+  const char* headers[] = {"Retry-After"};
+  http.collectHeaders(headers, 1);
   int code = http.GET();
+  if (code == 429 || (code >= 400 && http.hasHeader("Retry-After")))
+    retry = retryDelay(http.header("Retry-After").c_str(), time(nullptr));
   if (code == 200) {
-    const String body = http.getString();
+    const char* charge = readJsonBody(http);
     http.end();
-    return parseHistory(body.c_str(), result, time(nullptr)) ? 200 : -1;
+    return parseHistory(charge, result, time(nullptr)) ? 200 : -1;
   }
   http.end();
   return code;

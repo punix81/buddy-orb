@@ -1,7 +1,8 @@
 #include <Arduino.h>
 #include <WiFiClientSecure.h>
-#include <HTTPClient.h>
+#include "http_body.h"
 #include "app.h"
+#include "retry.h"
 #include "certificates.h"
 
 bool recupererCryptos() {
@@ -46,19 +47,15 @@ bool recupererCryptos() {
     Serial.printf("CoinGecko : echec HTTP (%d).\n", codeHTTP);
     snprintf(cryptoEtat, sizeof(cryptoEtat), "HTTP %d", codeHTTP);
     uint32_t delaiMs = 0;
-    if (codeHTTP == 429) {
-      long secondes = http.header("Retry-After").toInt();
-      // Un Retry-After absent/non numerique impose une pause de 10 minutes.
-      if (secondes <= 0) secondes = CRYPTO_RETRY_DELAY_MS / 1000;
-      if (secondes < 60) secondes = 60;
-      if (secondes > 3600) secondes = 3600;
-      delaiMs = static_cast<uint32_t>(secondes) * 1000;
+    if (codeHTTP == 429 || http.hasHeader("Retry-After")) {
+      delaiMs = retryDelay(http.header("Retry-After").c_str(), time(nullptr));
+      cryptoDerniereTentativeMs = millis();
     }
     http.end();
     signalerEchecCrypto(delaiMs);
     return false;
   }
-  String charge = http.getString();
+  const char* charge = readJsonBody(http);
   http.end();
   JsonDocument doc;
   DeserializationError erreur = deserializeJson(doc, charge);

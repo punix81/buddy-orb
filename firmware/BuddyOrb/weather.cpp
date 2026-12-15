@@ -1,19 +1,22 @@
 #include <Arduino.h>
 #include <WiFi.h>
-#include <HTTPClient.h>
+#include "http_body.h"
 #include "app.h"
+#include <WiFiClientSecure.h>
+#include "certificates.h"
 
 // La meteo et le fuseau partagent le meme cache et le meme recul apres erreur.
 bool recupererMeteo() {
   if (!requeteMeteoAutorisee(millis())) return false;
   auto echec = []() { terminerRequeteMeteo(false, millis()); return false; };
-  if (!assurerWiFi(5000)) return echec();
+  if (!assurerWiFi(5000) || !assurerHeure(8000)) return echec();
   char url[256];
   snprintf(url, sizeof(url),
-    "http://api.open-meteo.com/v1/forecast?latitude=%.6f&longitude=%.6f"
+    "https://api.open-meteo.com/v1/forecast?latitude=%.6f&longitude=%.6f"
     "&current=temperature_2m,apparent_temperature,weather_code&timezone=auto",
     config.latitude, config.longitude);
-  WiFiClient client;
+  WiFiClientSecure client;
+  client.setCACert(CA_ISRG);
   HTTPClient http;
   http.setConnectTimeout(5000);
   http.setTimeout(5000);
@@ -24,7 +27,7 @@ bool recupererMeteo() {
     http.end();
     return echec();
   }
-  String charge = http.getString();
+  const char* charge = readJsonBody(http);
   http.end();
   JsonDocument doc;
   if (deserializeJson(doc, charge) || !doc.is<JsonObject>()) {
