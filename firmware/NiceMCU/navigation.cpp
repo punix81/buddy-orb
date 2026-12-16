@@ -5,11 +5,15 @@
 #include "dashboard.h"
 #include "diagnostic.h"
 #include "network_service.h"
+#include "opencode.h"
 
 namespace {
 
 enum class Screen { App, Applications, Diagnostic };
 constexpr AppView Crypto = {dashboardBegin, dashboardUpdate, dashboardEditing, dashboardHome};
+constexpr AppView OpenCode = {
+  buddyBegin, buddyUpdate, [] { return false; }, [] { return true; }
+};
 const AppView* current = &Crypto;
 Screen active = Screen::App;
 bool waitForRelease = false;
@@ -37,7 +41,7 @@ void show(Screen screen, bool resetHome = false) {
 
 const AppEntry Applications[] = {
   {"Crypto Dashboard", {12, 48, 296, 54}, &Crypto},
-  {"OpenCode Buddy", {12, 110, 296, 54}, nullptr},
+  {"OpenCode Buddy", {12, 110, 296, 54}, &OpenCode},
   {"Clock & Weather", {12, 172, 296, 54}, nullptr}
 };
 

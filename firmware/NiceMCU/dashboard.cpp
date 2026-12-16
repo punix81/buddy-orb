@@ -1,3 +1,4 @@
+#include "console_log.h"
 #include "dashboard.h"
 
 #include <Arduino.h>
@@ -396,16 +397,16 @@ void dashboardUpdate(const TouchPoint* tap) {
       } else if (CARTE_BTC.contient(point.x, point.y)) {
         vue = Vue::DetailBitcoin;
         dessinerVue();
-        Serial.println("TOUCH CARTE BTC.");
+        BUDDY_LOG(println("TOUCH CARTE BTC."));
       } else if (CARTE_ETH.contient(point.x, point.y)) {
         vue = Vue::DetailEthereum;
         dessinerVue();
-        Serial.println("TOUCH CARTE ETH.");
+        BUDDY_LOG(println("TOUCH CARTE ETH."));
       }
     } else if (RETOUR_BTN.contient(point.x, point.y)) {
       vue = Vue::Dashboard;
       dessinerVue();
-      Serial.println("TOUCH RETOUR.");
+      BUDDY_LOG(println("TOUCH RETOUR."));
     } else if (ALERTS_BTN.contient(point.x, point.y)) {
       editing = true;
       openThresholdEditor(vue == Vue::DetailBitcoin ? CryptoAsset::Bitcoin : CryptoAsset::Ethereum);

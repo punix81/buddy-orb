@@ -1,3 +1,4 @@
+#include "console_log.h"
 #include <Arduino.h>
 #include <WiFiClientSecure.h>
 #include "http_body.h"
@@ -50,7 +51,7 @@ bool recupererCryptos() {
   http.collectHeaders(entetes, 1);
   int codeHTTP = http.GET();
   if (codeHTTP != HTTP_CODE_OK) {
-    Serial.printf("CoinGecko : echec HTTP (%d).\n", codeHTTP);
+    BUDDY_LOG(printf("CoinGecko : echec HTTP (%d).\n", codeHTTP));
     snprintf(cryptoEtat, sizeof(cryptoEtat), "HTTP %d", codeHTTP);
     uint32_t delaiMs = 0;
     if (codeHTTP == 429 || http.hasHeader("Retry-After")) {
@@ -66,7 +67,7 @@ bool recupererCryptos() {
   JsonDocument doc;
   DeserializationError erreur = deserializeJson(doc, charge);
   if (erreur || !doc.is<JsonObject>()) {
-    Serial.println("CoinGecko : reponse JSON invalide.");
+    BUDDY_LOG(println("CoinGecko : reponse JSON invalide."));
     strlcpy(cryptoEtat, "JSON INVALIDE", sizeof(cryptoEtat));
     signalerEchecCrypto(0);
     return false;
@@ -81,14 +82,14 @@ bool recupererCryptos() {
     attendus++;
     if (!appliquerCoursCrypto(crypto, doc[crypto.id].as<JsonObjectConst>(),
                              maintenant, millis())) {
-      Serial.printf("%s : cours absent, invalide ou trop ancien.\n", crypto.id);
+      BUDDY_LOG(printf("%s : cours absent, invalide ou trop ancien.\n", crypto.id));
       continue;
     }
     recus++;
-    Serial.printf("CoinGecko %s : %.8f CHF / %.8f USD ; source=%lu ; age=%lu s.\n",
+    BUDDY_LOG(printf("CoinGecko %s : %.8f CHF / %.8f USD ; source=%lu ; age=%lu s.\n",
                   crypto.id, crypto.chf, crypto.usd,
                   (unsigned long)crypto.sourceTimestamp,
-                  (unsigned long)ageCoursCrypto(crypto, maintenant));
+                  (unsigned long)ageCoursCrypto(crypto, maintenant)));
   }
   if (recus == 0) {
     strlcpy(cryptoEtat, "COURS INVALIDES", sizeof(cryptoEtat));

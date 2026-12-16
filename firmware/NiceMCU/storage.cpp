@@ -1,3 +1,4 @@
+#include "console_log.h"
 #include "storage.h"
 
 #include <Arduino.h>
@@ -33,13 +34,13 @@ bool monterCarte(StorageStatus& status) {
         status.csPin = cs;
         status.frequency = frequence;
         status.cardSizeMB = SD.cardSize() / (1024ULL * 1024ULL);
-        Serial.printf("microSD : montee sur CS=%d a %lu Hz (%llu Mo).\n",
+        BUDDY_LOG(printf("microSD : montee sur CS=%d a %lu Hz (%llu Mo).\n",
                       cs, (unsigned long)frequence,
-                      (unsigned long long)status.cardSizeMB);
+                      (unsigned long long)status.cardSizeMB));
         return true;
       }
-      Serial.printf("microSD : echec CS=%d a %lu Hz.\n",
-                    cs, (unsigned long)frequence);
+      BUDDY_LOG(printf("microSD : echec CS=%d a %lu Hz.\n",
+                    cs, (unsigned long)frequence));
       fermerBus();
     }
   }
@@ -50,7 +51,7 @@ void lireConfiguration(StorageStatus& status) {
   if (!SD.exists("/config.json")) {
     status.configPresent = false;
     snprintf(status.configError, sizeof(status.configError), "absent");
-    Serial.println("Configuration : /config.json absent.");
+    BUDDY_LOG(println("Configuration : /config.json absent."));
     return;
   }
 
@@ -59,7 +60,7 @@ void lireConfiguration(StorageStatus& status) {
   if (!fichier) {
     status.configReadable = false;
     snprintf(status.configError, sizeof(status.configError), "inaccessible");
-    Serial.println("Configuration : /config.json present mais inaccessible.");
+    BUDDY_LOG(println("Configuration : /config.json present mais inaccessible."));
     return;
   }
 
@@ -68,7 +69,7 @@ void lireConfiguration(StorageStatus& status) {
     status.configReadable = false;
     snprintf(status.configError, sizeof(status.configError), "fichier vide");
     fichier.close();
-    Serial.println("Configuration : /config.json vide.");
+    BUDDY_LOG(println("Configuration : /config.json vide."));
     return;
   }
 
@@ -81,7 +82,7 @@ void lireConfiguration(StorageStatus& status) {
     status.configValid = false;
     snprintf(status.configError, sizeof(status.configError),
              "JSON %s", erreur.c_str());
-    Serial.printf("Configuration : JSON invalide (%s).\n", erreur.c_str());
+    BUDDY_LOG(printf("Configuration : JSON invalide (%s).\n", erreur.c_str()));
     return;
   }
 
@@ -89,12 +90,12 @@ void lireConfiguration(StorageStatus& status) {
     doc.as<JsonObjectConst>(), configErreur, sizeof(configErreur));
   if (status.configValid) {
     snprintf(status.configError, sizeof(status.configError), "ok");
-    Serial.printf("Configuration : /config.json lisible (%lu octets), %u crypto(s), WiFi %s.\n",
+    BUDDY_LOG(printf("Configuration : /config.json lisible (%lu octets), %u crypto(s), WiFi %s.\n",
                   (unsigned long)status.configBytes, (unsigned)nombreCryptos,
-                  config.wifiConfiguree ? "configure (SSID masque)" : "non configure");
+                  config.wifiConfiguree ? "configure (SSID masque)" : "non configure"));
   } else {
     snprintf(status.configError, sizeof(status.configError), "%s", configErreur);
-    Serial.printf("Configuration : refusee (%s).\n", configErreur);
+    BUDDY_LOG(printf("Configuration : refusee (%s).\n", configErreur));
   }
 }
 
@@ -104,7 +105,7 @@ bool storageBegin(StorageStatus& status) {
   statutGlobal = StorageStatus{};
   if (!monterCarte(statutGlobal)) {
     snprintf(statutGlobal.configError, sizeof(statutGlobal.configError), "SD non montee");
-    Serial.println("microSD : aucune carte montee sur CS=5/27 (10/4 MHz).");
+    BUDDY_LOG(println("microSD : aucune carte montee sur CS=5/27 (10/4 MHz)."));
     status = statutGlobal;
     return false;
   }

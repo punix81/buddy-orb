@@ -443,6 +443,8 @@ L’état SD et `/config.json` affiché est celui relevé au démarrage. Pour re
 
 ### Test sur la carte
 
+Les traces texte de ce test sont disponibles avec `BUDDY_MEMORY_DIAG=1`. En production, utilisez la page `DIAG` pour ces contrôles.
+
 1. Insérez une microSD FAT32 contenant un `config.json` valide à la racine (facultatif : le diagnostic fonctionne aussi sans carte).
 2. Téléversez l’environnement `nicemcu-32s-dev` avec la commande ci-dessus, puis ouvrez le moniteur série à **115200 bauds**.
 3. Vérifiez sur l’écran : les barres RVB, la rampe de gris, les trois tailles de texte et les quatre numéros de coin. L’image doit être droite, en 320 × 240, sans décalage.
@@ -456,11 +458,31 @@ La transformation tactile par défaut suit la rotation 90 de LVGL utilisée par 
 
 **Critère d’acceptation du portage :** l’écran, les quatre coins tactiles et le montage de la microSD (avec `/config.json` lisible) ont été vérifiés sur la carte. Tant que ces vérifications n’ont pas été faites physiquement, le portage reste « compilé mais non validé matériellement ».
 
+## OpenCode Buddy sur NiceMCU
+
+Depuis le portefeuille, touchez `APPS` puis `OpenCode Buddy`. Le visage suit les douze états du bridge, y compris les demandes d’autorisation et de réponse. Traitez ces demandes dans OpenCode. Le mode calme du bridge suspend les clignements. La liaison reste active dans le portefeuille et le sélecteur. Après six secondes de silence, le visage repasse hors ligne et la carte reprend la négociation.
+
+Fermez le moniteur série avant de lancer le bridge. Dans le dossier `bridge` du dépôt [OpenCode Buddy](https://github.com/punix81/OpenCode-Buddy/tree/c4322ebb3bd832c35093f2058cd4fd88fe7b6bcb/bridge), avec les dépendances installées, indiquez explicitement le port du CH340. Pour essayer les expressions avec des événements simulés, lancez la commande suivante.
+
+```bash
+npm run mock -- --scenario all-states --port /dev/ttyUSB0
+```
+
+Le pied affiche `USB / SIMULATION`. Arrêtez le scénario avec Ctrl+C. Pour recevoir les événements réels, utilisez le [plugin OpenCode](https://github.com/punix81/OpenCode-Buddy/tree/c4322ebb3bd832c35093f2058cd4fd88fe7b6bcb/plugin) et lancez le bridge depuis le même dossier.
+
+```bash
+npm run live -- --port /dev/ttyUSB0
+```
+
+La production réserve le port à NDJSON v1 à 115200 bauds. Chaque trame comporte au maximum 2048 octets, saut de ligne compris. Le firmware annonce sa présence toutes les trois secondes en attente de connexion. Le profil [diagnostic mémoire](docs/phase-1-2.md) réserve ce port aux traces et suspend le bridge. L’ouverture du port peut redémarrer la carte.
+
+Le dossier [buddy](firmware/NiceMCU/buddy) reprend le parseur, le modèle d’état et le moteur d’animation de la révision `c4322eb` sous [licence MIT](firmware/NiceMCU/buddy/LICENSE). Les poses de BuddyFace sont adaptées à l’écran paysage avec quatre couleurs indexées et un tampon de 4 224 octets.
+
 ## Tableau de bord crypto NiceMCU
 
 Le tableau de bord est accessible depuis le diagnostic par le bouton `DASH`. Le bouton `DIAG` du tableau de bord ramène au diagnostic. La cible PlatformIO active `BUDDY_BOOT_DASHBOARD=1`.
 
-Le bouton `APPS` ouvre le sélecteur. Touchez `Crypto Dashboard` ou `Retour` pour revenir au portefeuille. Les entrées OpenCode Buddy et Clock & Weather apparaissent avec la mention `A VENIR`. Les mises à jour réseau continuent pendant la navigation. Une alerte reçue dans le sélecteur s’affiche immédiatement et sa fermeture restaure le menu. Pendant la saisie d’un seuil ou le diagnostic, les alertes attendent la sortie de la vue.
+Le bouton `APPS` ouvre le sélecteur. Choisissez `Crypto Dashboard` ou `OpenCode Buddy`. Le bouton `Retour` restaure la vue active. Clock & Weather reste marqué `A VENIR`. Les mises à jour réseau continuent pendant la navigation. Une alerte reçue dans le sélecteur s’affiche immédiatement et sa fermeture restaure le menu. Pendant la saisie d’un seuil ou le diagnostic, les alertes attendent la sortie de la vue.
 
 ### Contenu
 
@@ -606,8 +628,8 @@ python3 tests/run.py --arduinojson /chemin/vers/ArduinoJson
 
 Les tests de configuration couvrent les types invalides, la compatibilité des clés historiques, les doublons et les durées bornées. Ceux du lecteur GIF et du bouton couvrent les erreurs de décodage, la dernière image et les rebonds. Les tests du cadran couvrent aussi les changements d’heure en Suisse, les décalages fractionnaires, les fuseaux de l’hémisphère sud, le fonctionnement sans écran météo et l’expiration du décalage de secours.
 
-Les neuf suites utilisent `g++`, Python et ArduinoJson **7.4.3**. La suite crypto NiceMCU couvre aussi la performance du portefeuille, les franchissements et les préférences sur une NVS simulée. Une fois la bibliothèque disponible, elles s’exécutent localement. Pour la validation complète, compiler les deux environnements et essayer le firmware sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
+Les dix suites utilisent `g++`, Python et ArduinoJson **7.4.3**. La suite crypto NiceMCU couvre aussi la performance du portefeuille, les franchissements et les préférences sur une NVS simulée. Une fois la bibliothèque disponible, elles s’exécutent localement. Pour la validation complète, compiler les deux environnements et essayer le firmware sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
 
 ## Licence
 
-Le dépôt n’inclut pas de fichier de licence pour son code. Vérifiez les autorisations avant toute redistribution ; les GIF et autres ressources peuvent avoir des droits distincts.
+Les modules issus d’OpenCode Buddy conservent leur licence MIT. Le reste du dépôt ne comporte pas de licence générale. Vérifiez les autorisations avant toute redistribution ; les GIF et autres ressources peuvent avoir des droits distincts.

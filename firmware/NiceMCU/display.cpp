@@ -1,3 +1,4 @@
+#include "console_log.h"
 #include "display.h"
 
 #include <Arduino.h>
@@ -39,11 +40,11 @@ bool displayBegin() {
   tft.setTextWrap(false);
   displaySetBacklight(true);
 
-  Serial.printf("Ecran ST7789 : %u x %u natif, rotation %u -> %d x %d, %lu Hz.\n",
+  BUDDY_LOG(printf("Ecran ST7789 : %u x %u natif, rotation %u -> %d x %d, %lu Hz.\n",
                 (unsigned)board::kPanelWidth, (unsigned)board::kPanelHeight,
                 (unsigned)board::kDisplayRotation,
                 (int)tft.width(), (int)tft.height(),
-                (unsigned long)board::kDisplayHz);
+                (unsigned long)board::kDisplayHz));
   return true;
 }
 

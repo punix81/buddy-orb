@@ -1,3 +1,4 @@
+#include "console_log.h"
 #include "network_service.h"
 
 #include <Arduino.h>
@@ -128,9 +129,9 @@ void tacheReseau(void*) {
       asset ^= 1;
       lastChart = pausedAt;
       interval = asset ? 5000UL : 1795000UL;
-      Serial.printf("Reseau: pile libre min %u, heap min %u, bloc max %u octets.\n",
+      BUDDY_LOG(printf("Reseau: pile libre min %u, heap min %u, bloc max %u octets.\n",
                     unsigned(uxTaskGetStackHighWaterMark(nullptr)),
-                    unsigned(ESP.getMinFreeHeap()), unsigned(ESP.getMaxAllocHeap()));
+                    unsigned(ESP.getMinFreeHeap()), unsigned(ESP.getMaxAllocHeap())));
     }
     vTaskDelay(pdMS_TO_TICKS(1000));
   }

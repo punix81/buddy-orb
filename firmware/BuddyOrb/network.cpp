@@ -1,3 +1,4 @@
+#include "console_log.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include "app.h"
@@ -12,7 +13,7 @@ void demarrerWiFi() {
   WiFi.begin(config.ssid, config.motDePasse);
 
   configTzTime(fuseau.valide ? fuseau.posix : "UTC0", "pool.ntp.org", "time.cloudflare.com");
-  Serial.println("WiFi et synchronisation NTP demarres en arriere-plan.");
+  BUDDY_LOG(println("WiFi et synchronisation NTP demarres en arriere-plan."));
 }
 
 bool assurerWiFi(uint16_t delaiMaxMs) {
@@ -36,11 +37,11 @@ bool assurerWiFi(uint16_t delaiMaxMs) {
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.println("WiFi connecte.");
+    BUDDY_LOG(println("WiFi connecte."));
     return true;
   }
 
-  Serial.println("WiFi indisponible.");
+  BUDDY_LOG(println("WiFi indisponible."));
   return false;
 }
 
@@ -66,10 +67,10 @@ bool assurerHeure(uint16_t delaiMaxMs) {
   }
 
   if (!heureSynchronisee()) {
-    Serial.println("Heure NTP indisponible (TLS impossible).");
+    BUDDY_LOG(println("Heure NTP indisponible (TLS impossible)."));
     return false;
   }
 
-  Serial.println("Heure NTP synchronisee.");
+  BUDDY_LOG(println("Heure NTP synchronisee."));
   return true;
 }

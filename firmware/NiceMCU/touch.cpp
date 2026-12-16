@@ -1,3 +1,4 @@
+#include "console_log.h"
 #include "touch.h"
 
 #include <Arduino.h>
@@ -65,19 +66,19 @@ bool touchBegin() {
   delay(50);
 
   const uint8_t identifiant = lireOctet(kRegisterChipId);
-  Serial.printf("Tactile CST816D : I2C SDA=%d SCL=%d IRQ=%d adresse=0x%02X",
+  BUDDY_LOG(printf("Tactile CST816D : I2C SDA=%d SCL=%d IRQ=%d adresse=0x%02X",
                 board::kTouchSda, board::kTouchScl, board::kTouchIrq,
-                (unsigned)board::kTouchAddress);
+                (unsigned)board::kTouchAddress));
   if (identifiant != 0 && identifiant != 0xFF) {
-    Serial.printf(" chipID=0x%02X", (unsigned)identifiant);
+    BUDDY_LOG(printf(" chipID=0x%02X", (unsigned)identifiant));
   }
-  Serial.println();
+  BUDDY_LOG(println());
 
   // Une lecture de paquet valide vaut mieux qu'un identifiant de chip :
   // certains modules CST816D renvoient une valeur differente de 0xB5.
   uint8_t paquet[5] = {};
   const bool lectureOk = lirePaquet(paquet, sizeof(paquet));
-  Serial.printf("Tactile : premiere lecture %s.\n", lectureOk ? "OK" : "ECHEC");
+  BUDDY_LOG(printf("Tactile : premiere lecture %s.\n", lectureOk ? "OK" : "ECHEC"));
   return lectureOk;
 }
 

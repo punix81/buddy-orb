@@ -28,7 +28,7 @@ def run_tests(path=None, suites=None):
     include = arduinojson_path(path)
     suites = suites or ('config_input', 'crypto', 'clock', 'clock_service', 'gif_service',
                         'nicemcu_status', 'nicemcu_candles', 'nicemcu_crypto',
-                        'nicemcu_navigation')
+                        'nicemcu_navigation', 'nicemcu_buddy')
     nicemcu = ROOT / 'firmware/NiceMCU'
     with tempfile.TemporaryDirectory(prefix='buddy-orb-tests-') as directory:
         for suite in suites:
@@ -39,6 +39,8 @@ def run_tests(path=None, suites=None):
                 sources = [sources[0]]
             if suite == 'nicemcu_navigation':
                 sources = [sources[0], nicemcu / 'navigation.cpp']
+            if suite == 'nicemcu_buddy':
+                sources = [sources[0], *sorted((nicemcu / 'buddy').glob('*.cpp'))]
             if suite == 'clock_service':
                 sources.append(FIRMWARE / 'clock.cpp')
             if suite == 'gif_service':

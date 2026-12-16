@@ -4,11 +4,12 @@
 #include "../../firmware/NiceMCU/dashboard.h"
 #include "../../firmware/NiceMCU/diagnostic.h"
 #include "../../firmware/NiceMCU/network_service.h"
+#include "../../firmware/NiceMCU/opencode.h"
 #include <cassert>
 #include <cstdio>
 
 namespace {
-int dashboardDraws, dashboardTaps, menuDraws, diagTaps, alertDraws, outputs;
+int buddyDraws, buddyTicks, dashboardDraws, dashboardTaps, menuDraws, diagTaps, alertDraws, outputs;
 bool pending, editing, home = true, networkStarted;
 
 void sample(bool pressed, int16_t x = 0, int16_t y = 0) {
@@ -21,6 +22,8 @@ void tap(int16_t x, int16_t y) {
 }
 }  // namespace
 
+void buddyBegin(bool) { ++buddyDraws; }
+void buddyUpdate(const TouchPoint*) { ++buddyTicks; }
 void dashboardBegin(bool resetHome) {
   if (resetHome) home = true;
   ++dashboardDraws;
@@ -57,7 +60,6 @@ int main() {
   sample(true, 100, 70);
   assert(menuDraws == 1 && dashboardDraws == 1);
   sample(false);
-  tap(100, 130);
   tap(100, 200);
   assert(dashboardDraws == 1 && dashboardTaps == 0);
 
@@ -93,5 +95,16 @@ int main() {
   sample(false);
   tap(100, 225);
   assert(diagTaps == 2 && dashboardDraws == 5 && home);
+  tap(20, 15);
+  tap(100, 130);
+  assert(buddyDraws == 1 && buddyTicks == 1);
+  pending = true;
+  sample(false);
+  assert(alertDraws == 3 && outputs == 3 && buddyTicks == 1);
+  tap(160, 190);
+  assert(buddyDraws == 2);
+  tap(20, 15);
+  tap(100, 70);
+  assert(dashboardDraws == 6);
   puts("OK: NiceMCU navigation, held touches, diagnostics, inactive apps and notification priority");
 }

@@ -1,3 +1,4 @@
+#include "console_log.h"
 #include "diagnostic.h"
 
 #include <Arduino.h>
@@ -241,14 +242,14 @@ void verifierCoin(const TouchPoint& point) {
     coinsOk[i] = true;
     dessinerCoin(i);
     dessinerEtatCoins();
-    Serial.printf("TOUCH COIN %u OK (brut=%u,%u ecran=%d,%d).\n",
+    BUDDY_LOG(printf("TOUCH COIN %u OK (brut=%u,%u ecran=%d,%d).\n",
                   (unsigned)(i + 1), (unsigned)point.rawX, (unsigned)point.rawY,
-                  point.x, point.y);
+                  point.x, point.y));
 
     if (!tousCoinsOk && coinsOk[0] && coinsOk[1] && coinsOk[2] && coinsOk[3]) {
       tousCoinsOk = true;
       dessinerResultat();
-      Serial.println("TOUCH 4/4 OK : les quatre coins sont valides.");
+      BUDDY_LOG(println("TOUCH 4/4 OK : les quatre coins sont valides."));
     }
     return;
   }
@@ -267,7 +268,7 @@ void verifierRaz(const TouchPoint& point) {
   dessinerCoins();
   dessinerEtatCoins();
   dessinerResultat();
-  Serial.println("TOUCH RAZ : compteur des coins remis a zero.");
+  BUDDY_LOG(println("TOUCH RAZ : compteur des coins remis a zero."));
 }
 
 bool verifierDash(const TouchPoint& point) {
@@ -275,47 +276,47 @@ bool verifierDash(const TouchPoint& point) {
       point.y < DASH_Y - 6 || point.y > DASH_Y + DASH_H + 6) {
     return false;
   }
-  Serial.println("TOUCH DASH : ouverture du tableau de bord crypto.");
+  BUDDY_LOG(println("TOUCH DASH : ouverture du tableau de bord crypto."));
   return true;
 }
 
 void afficherResumeSerie() {
-  Serial.println();
-  Serial.println("--- Diagnostic NiceMCU-32S-DEV_2.8IPS ---");
-  Serial.printf("Ecran : ST7789 %ux%u natif, rotation %u, paysage %dx%d, %lu Hz.\n",
+  BUDDY_LOG(println());
+  BUDDY_LOG(println("--- Diagnostic NiceMCU-32S-DEV_2.8IPS ---"));
+  BUDDY_LOG(printf("Ecran : ST7789 %ux%u natif, rotation %u, paysage %dx%d, %lu Hz.\n",
                 (unsigned)board::kPanelWidth, (unsigned)board::kPanelHeight,
                 (unsigned)board::kDisplayRotation, (int)tft.width(), (int)tft.height(),
-                (unsigned long)board::kDisplayHz);
-  Serial.printf("Tactile : CST816D adresse=0x%02X SDA=%d SCL=%d IRQ=%d, swap=%d invX=%d invY=%d.\n",
+                (unsigned long)board::kDisplayHz));
+  BUDDY_LOG(printf("Tactile : CST816D adresse=0x%02X SDA=%d SCL=%d IRQ=%d, swap=%d invX=%d invY=%d.\n",
                 (unsigned)board::kTouchAddress, board::kTouchSda, board::kTouchScl,
                 board::kTouchIrq, board::kTouchSwapXY,
-                board::kTouchInvertX, board::kTouchInvertY);
+                board::kTouchInvertX, board::kTouchInvertY));
 
   if (stockage.mounted) {
-    Serial.printf("SD : OK CS=%d, %lu Hz, %llu Mo.\n",
+    BUDDY_LOG(printf("SD : OK CS=%d, %lu Hz, %llu Mo.\n",
                   stockage.csPin, (unsigned long)stockage.frequency,
-                  (unsigned long long)stockage.cardSizeMB);
+                  (unsigned long long)stockage.cardSizeMB));
   } else {
-    Serial.println("SD : ECHEC (CS 5/27, 10/4 MHz).");
+    BUDDY_LOG(println("SD : ECHEC (CS 5/27, 10/4 MHz)."));
   }
 
   if (!stockage.mounted) {
-    Serial.println("Config : non verifiee (SD absente).");
+    BUDDY_LOG(println("Config : non verifiee (SD absente)."));
   } else if (!stockage.configPresent) {
-    Serial.println("Config : /config.json absent.");
+    BUDDY_LOG(println("Config : /config.json absent."));
   } else if (!stockage.configReadable) {
-    Serial.println("Config : /config.json illisible ou vide.");
+    BUDDY_LOG(println("Config : /config.json illisible ou vide."));
   } else if (!stockage.configValid) {
-    Serial.printf("Config : refusee (%s).\n", stockage.configError);
+    BUDDY_LOG(printf("Config : refusee (%s).\n", stockage.configError));
   } else {
-    Serial.printf("Config : OK (%lu octets), WiFi %s, %u crypto(s).\n",
+    BUDDY_LOG(printf("Config : OK (%lu octets), WiFi %s, %u crypto(s).\n",
                   (unsigned long)stockage.configBytes,
                   config.wifiConfiguree ? "configure (SSID masque)" : "non configure",
-                  (unsigned)nombreCryptos);
+                  (unsigned)nombreCryptos));
   }
 
-  Serial.println("Test : touchez les quatre coins 1-4 ; RAZ pour recommencer.");
-  Serial.println("Aucun SSID ni mot de passe WiFi n'est affiche.");
+  BUDDY_LOG(println("Test : touchez les quatre coins 1-4 ; RAZ pour recommencer."));
+  BUDDY_LOG(println("Aucun SSID ni mot de passe WiFi n'est affiche."));
 }
 
 }  // namespace
@@ -358,11 +359,11 @@ bool diagnosticUpdate(const TouchPoint& point) {
   const bool frontRelache = !point.pressed && dernierePression;
 
   if (frontAppui) {
-    Serial.printf("TOUCH DOWN brut=%u,%u ecran=%d,%d.\n",
-                  (unsigned)point.rawX, (unsigned)point.rawY, point.x, point.y);
+    BUDDY_LOG(printf("TOUCH DOWN brut=%u,%u ecran=%d,%d.\n",
+                  (unsigned)point.rawX, (unsigned)point.rawY, point.x, point.y));
   } else if (frontRelache) {
-    Serial.printf("TOUCH UP brut=%u,%u ecran=%d,%d.\n",
-                  (unsigned)point.rawX, (unsigned)point.rawY, point.x, point.y);
+    BUDDY_LOG(printf("TOUCH UP brut=%u,%u ecran=%d,%d.\n",
+                  (unsigned)point.rawX, (unsigned)point.rawY, point.x, point.y));
   }
   dernierePression = point.pressed;
   if (frontAppui || frontRelache) {
