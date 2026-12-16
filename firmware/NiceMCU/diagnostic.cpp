@@ -341,14 +341,7 @@ void diagnosticBegin(bool touchOk) {
   afficherResumeSerie();
 }
 
-bool diagnosticUpdate() {
-  static uint32_t derniereLectureMs = 0;
-  if (millis() - derniereLectureMs < board::kTouchPollMs) {
-    return false;
-  }
-  derniereLectureMs = millis();
-
-  const TouchPoint point = touchRead();
+bool diagnosticUpdate(const TouchPoint& point) {
   if (!point.readOk) {
     if (derniereLectureOk) {
       afficherTactile(point);

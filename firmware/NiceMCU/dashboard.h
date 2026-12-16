@@ -1,11 +1,12 @@
 #pragma once
 
+#include "touch.h"
 #include "crypto_dashboard.h"
 
-using CryptoAlertHandler = void (*)(const PriceAlert&);
+void dashboardBegin(bool resetHome);
+void dashboardUpdate(const TouchPoint* tap);
+bool dashboardEditing();
+bool dashboardHome();
 
-void dashboardBegin();
-bool dashboardUpdate();
-void dashboardStartNetwork();
-// Optional output called once when the corresponding visual notification opens.
+using CryptoAlertHandler = void (*)(const PriceAlert&);
 void dashboardSetAlertHandler(CryptoAlertHandler handler);

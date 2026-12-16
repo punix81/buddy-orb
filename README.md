@@ -460,6 +460,8 @@ La transformation tactile par défaut suit la rotation 90 de LVGL utilisée par 
 
 Le tableau de bord est accessible depuis le diagnostic par le bouton `DASH`. Le bouton `DIAG` du tableau de bord ramène au diagnostic. La cible PlatformIO active `BUDDY_BOOT_DASHBOARD=1`.
 
+Le bouton `APPS` ouvre le sélecteur. Touchez `Crypto Dashboard` ou `Retour` pour revenir au portefeuille. Les entrées OpenCode Buddy et Clock & Weather apparaissent avec la mention `A VENIR`. Les mises à jour réseau continuent pendant la navigation. Une alerte reçue dans le sélecteur s’affiche immédiatement et sa fermeture restaure le menu. Pendant la saisie d’un seuil ou le diagnostic, les alertes attendent la sortie de la vue.
+
 ### Contenu
 
 - **Portefeuille** : total BTC + ETH en CHF et performance estimée sur 24 h en CHF et en pourcentage, à quantités constantes. Un actif détenu en quantité nulle ne requiert aucun cours. Les valeurs indisponibles sont affichées avec `--`. Pour un portefeuille vide, le total et la variation en CHF valent zéro et le pourcentage est indisponible.
@@ -604,7 +606,7 @@ python3 tests/run.py --arduinojson /chemin/vers/ArduinoJson
 
 Les tests de configuration couvrent les types invalides, la compatibilité des clés historiques, les doublons et les durées bornées. Ceux du lecteur GIF et du bouton couvrent les erreurs de décodage, la dernière image et les rebonds. Les tests du cadran couvrent aussi les changements d’heure en Suisse, les décalages fractionnaires, les fuseaux de l’hémisphère sud, le fonctionnement sans écran météo et l’expiration du décalage de secours.
 
-Les huit suites utilisent `g++`, Python et ArduinoJson **7.4.3**. La suite crypto NiceMCU couvre aussi la performance du portefeuille, les franchissements et les préférences sur une NVS simulée. Une fois la bibliothèque disponible, elles s’exécutent localement. Pour la validation complète, compiler les deux environnements et essayer le firmware sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
+Les neuf suites utilisent `g++`, Python et ArduinoJson **7.4.3**. La suite crypto NiceMCU couvre aussi la performance du portefeuille, les franchissements et les préférences sur une NVS simulée. Une fois la bibliothèque disponible, elles s’exécutent localement. Pour la validation complète, compiler les deux environnements et essayer le firmware sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
 
 ## Licence
 

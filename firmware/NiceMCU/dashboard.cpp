@@ -2,13 +2,7 @@
 
 #include <Arduino.h>
 #include <math.h>
-#include <WiFi.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/queue.h>
-#include <freertos/task.h>
-
-#include "app.h"
-#include "board_config.h"
+#include "network_service.h"
 #include "display.h"
 #include "logic.h"
 #include "state.h"
@@ -18,39 +12,16 @@
 #include "crypto_preferences.h"
 #include "crypto_controls.h"
 #include "dashboard_draw.h"
-#include "service.h"
+#include "navigation.h"
 
 namespace {
 
-constexpr uint32_t REFRESH_MS = 300000; // 5 minutes
-
 // Une seule geometrie pour le dessin ET les cibles tactiles, sans chevauchement.
-constexpr Rect DIAG_BTN = {256, 0, 64, 36};
 constexpr Rect RETOUR_BTN = {0, 0, 67, 36};
 constexpr Rect PRIVACY_BTN = {199, 0, 54, 35};
 constexpr Rect ALERTS_BTN = {170, 0, 83, 35};
 constexpr Rect CARTE_BTC = {12, 97, 144, 112};
 constexpr Rect CARTE_ETH = {164, 97, 144, 112};
-
-struct DashboardSnapshot {
-  uint32_t version = 0;
-  StorageIssue stockage = StorageIssue::None;
-  bool wifiConfiguree = false;
-  bool btcDisponible = false;
-  bool ethDisponible = false;
-  bool btcVariationValide = false;
-  bool ethVariationValide = false;
-  double btcUsd = 0.0;
-  double ethUsd = 0.0;
-  double btcChf = 0.0;
-  double ethChf = 0.0;
-  double btcQuantite = -1.0;
-  double ethQuantite = -1.0;
-  double btcVariation = 0.0;
-  double ethVariation = 0.0;
-  uint32_t source[2]{};
-  char etat[24] = "";
-};
 
 enum class Vue {
   Dashboard,
@@ -58,148 +29,16 @@ enum class Vue {
   DetailEthereum
 };
 
-QueueHandle_t fileSnapshots = nullptr;
 DashboardSnapshot snapshot;
 bool snapshotValide = false;
-uint32_t versionPubliee = 0;
 Vue vue = Vue::Dashboard;
-enum class Modal { None, Editor, Alert };
-Modal modal = Modal::None;
-PriceAlert currentAlert;
-CryptoAlertHandler alertHandler = nullptr;
+bool editing = false;
 bool privacyWriteFailed = false;
-bool dernierePression = false;
-uint32_t derniereLectureMs = 0;
 uint32_t derniereVersionAffichee = 0;
 uint32_t dernierAgeAfficheMs = 0;
-uint32_t debutConnexionMs = 0;
-
-const Crypto* trouverCrypto(const char* id) {
-  for (uint8_t i = 0; i < nombreCryptos; i++) {
-    if (strcmp(cryptos[i].id, id) == 0) {
-      return &cryptos[i];
-    }
-  }
-  return nullptr;
-}
-
-void publierSnapshot(StorageIssue stockage) {
-  DashboardSnapshot s;
-  s.version = ++versionPubliee;
-  s.stockage = stockage;
-  s.wifiConfiguree = config.wifiConfiguree;
-
-  const Crypto* btc = trouverCrypto("bitcoin");
-  const Crypto* eth = trouverCrypto("ethereum");
-  s.btcDisponible = btc != nullptr && cryptoDisponible(*btc);
-  s.ethDisponible = eth != nullptr && cryptoDisponible(*eth);
-
-  s.btcUsd = btc != nullptr ? btc->usd : 0.0;
-  s.ethUsd = eth != nullptr ? eth->usd : 0.0;
-  s.btcChf = btc != nullptr ? btc->chf : 0.0;
-  s.ethChf = eth != nullptr ? eth->chf : 0.0;
-  s.btcVariationValide = btc != nullptr && btc->variationValide;
-  s.ethVariationValide = eth != nullptr && eth->variationValide;
-  s.btcVariation = btc != nullptr ? btc->variation24h : 0.0;
-  s.ethVariation = eth != nullptr ? eth->variation24h : 0.0;
-  s.btcQuantite = config.quantiteBitcoin;
-  s.ethQuantite = config.quantiteEthereum;
-
-  s.source[0] = btc ? btc->sourceTimestamp : 0;
-  s.source[1] = eth ? eth->sourceTimestamp : 0;
-  strlcpy(s.etat, cryptoEtat, sizeof(s.etat));
-
-  if (fileSnapshots != nullptr) {
-    xQueueOverwrite(fileSnapshots, &s);
-  }
-}
-
-QueueHandle_t queues[2]{};
-
-NetworkService service;
-void tacheReseau(void*) {
-  demarrerWiFi();
-  const Crypto* assets[] = {trouverCrypto("bitcoin"), trouverCrypto("ethereum")};
-  static History saved[2];
-  bool spotReceived = false;
-  uint32_t pausedAt = 0, pause = 0;
-  uint32_t lastChart = 0, interval = 0;
-  int asset = 0;
-  StorageIssue stockage = storageInitialIssue(storageStatus());
-  uint32_t dernierControleMs = millis();
-  publierSnapshot(stockage);
-  for (;;) {
-    // Les E/S SD restent hors de la boucle tactile. Une requete HTTPS en cours
-    // peut retarder ce controle ; aucune ecriture ni remontage automatique.
-    if (millis() - dernierControleMs >= 5000) {
-      dernierControleMs = millis();
-      const StorageIssue nouveau = storageProbe();
-      if (nouveau != stockage) {
-        stockage = nouveau;
-        publierSnapshot(stockage);
-      }
-    }
-    if (!config.wifiConfiguree) {
-      strlcpy(cryptoEtat, "WIFI NON CONFIGURE", sizeof(cryptoEtat));
-      publierSnapshot(stockage);
-      vTaskDelay(pdMS_TO_TICKS(5000));
-      continue;
-    }
-
-    if (millis() - pausedAt < pause) {
-      vTaskDelay(pdMS_TO_TICKS(1000));
-      continue;
-    }
-    pause = 0;
-    const uint32_t tentativeAvant = cryptoDerniereTentativeMs;
-    const uint32_t sources[] = {assets[0] ? assets[0]->sourceTimestamp : 0,
-                                assets[1] ? assets[1]->sourceTimestamp : 0};
-    const bool ok = recupererCryptos();
-    const bool tentative = cryptoDerniereTentativeMs != tentativeAvant;
-    if (ok) {
-      // Le tableau de bord rafraichit toutes les cinq minutes apres un succes.
-      cryptoDelaiTentativeMs = REFRESH_MS;
-      spotReceived = true;
-      // An omitted asset in a partial response keeps its old source timestamp.
-      for (unsigned i = 0; i < 2; ++i) {
-        const Crypto* asset = assets[i];
-        if (asset && asset->sourceTimestamp > sources[i] && cryptoDisponible(*asset))
-          observeCryptoPrice(static_cast<CryptoAsset>(i), asset->chf, asset->sourceTimestamp);
-      }
-    }
-    if (ok || tentative) {
-      publierSnapshot(stockage);
-    }
-    // Stagger the two histories. Spot quotes and their backoff take priority.
-    if (!tentative && spotReceived && !cryptoErreurReseau &&
-        millis()-lastChart >= interval && WiFi.status() == WL_CONNECTED &&
-        heureSynchronisee() && millis()-cryptoDerniereTentativeMs < REFRESH_MS-30000) {
-      History& h = saved[asset];
-      int code = fetchHistory(asset == 0, h, pause);
-      pausedAt = millis();
-      h.record(code);
-      h.expire(time(nullptr));
-      xQueueOverwrite(queues[asset], &h);
-      asset ^= 1;
-      lastChart = pausedAt;
-      interval = asset ? 5000UL : 1795000UL;
-      Serial.printf("Reseau: pile libre min %u, heap min %u, bloc max %u octets.\n",
-                    unsigned(uxTaskGetStackHighWaterMark(nullptr)),
-                    unsigned(ESP.getMinFreeHeap()), unsigned(ESP.getMaxAllocHeap()));
-    }
-    vTaskDelay(pdMS_TO_TICKS(1000));
-  }
-}
-
-WifiState wifiEtat(const DashboardSnapshot& s) {
-  if (!s.wifiConfiguree) return WifiState::NotConfigured;
-  if (WiFi.status() == WL_CONNECTED) return WifiState::Connected;
-  if (millis() - debutConnexionMs < 15000) return WifiState::Connecting;
-  return WifiState::Disconnected;
-}
 
 StatusMessage statutInterface(const DashboardSnapshot& s) {
-  if (service.failed && s.stockage == StorageIssue::None)
+  if (networkFailed() && s.stockage == StorageIssue::None)
     return {"Echec tache reseau", "Memoire insuffisante - reessai 30 s", true, false};
   return dashboardStatus(s.stockage, wifiEtat(s), s.etat);
 }
@@ -224,10 +63,8 @@ void button(const Rect& r, const char* label) {
 
 void header() {
   if (vue == Vue::Dashboard) {
-    for (int j = 0; j < 3; ++j)
-      for (int k = 0; k < 4; ++k)
-        tft.drawLine(12+j*7+k, 24, 18+j*7+k, 11, j == 2 ? PINK : CYAN);
-    texteAjuste("Portefeuille", 42, 6, 150, 23, BLANC, FOND, TextSize::Small);
+    button(AppsButton, "APPS");
+    texteAjuste("Portefeuille", 70, 6, 127, 23, BLANC, FOND, TextSize::Small);
     drawPrivacyButton(PRIVACY_BTN, cryptoPrivacy());
   } else {
     button(RETOUR_BTN, "< Retour");
@@ -236,7 +73,7 @@ void header() {
                 btc ? AMBRE : BLEU_ETH, FOND, TextSize::Small);
     button(ALERTS_BTN, "Alertes");
   }
-  button(DIAG_BTN, "DIAG >");
+  button(DiagButton, "DIAG >");
   tft.drawFastHLine(12, 35, 296, FILET);
 }
 
@@ -479,7 +316,7 @@ void dessinerVue(bool cadre = true) {
 void readCharts() {
   for (int i=0; i<2; ++i) {
     History next;
-    bool received = queues[i] && xQueueReceive(queues[i],&next,0);
+    bool received = receiveHistory(i, next);
     bool redraw = received && (!next.failed || next.end != charts[i].end);
     if (received) {
       redraw |= next.count != charts[i].count;
@@ -494,11 +331,8 @@ void readCharts() {
 }
 
 void lireSnapshot() {
-  if (fileSnapshots == nullptr) {
-    return;
-  }
   DashboardSnapshot nouveau;
-  if (xQueuePeek(fileSnapshots, &nouveau, 0) == pdTRUE) {
+  if (latestSnapshot(nouveau)) {
     if (snapshotValide && nouveau.version == snapshot.version) return;
     snapshot = nouveau;
     snapshotValide = true;
@@ -519,35 +353,10 @@ bool expirePrices() {
   return expired;
 }
 
-void afficherResumeSerie() {
-  Serial.println();
-  Serial.println("--- Tableau de bord crypto NiceMCU ---");
-  Serial.println("Le reseau s'execute dans une tache separee : le tactile ne bloque pas.");
-  Serial.println("Aucun SSID ni mot de passe WiFi n'est affiche.");
-}
-
 }  // namespace
 
-void dashboardStartNetwork() {
-  service.start(millis(), fileSnapshots, queues,
-    [](bool chart) { return xQueueCreate(1, chart ? sizeof(History) : sizeof(DashboardSnapshot)); },
-    [] {
-      debutConnexionMs = millis();
-      // Share CPU 0 with IDLE0 even while the HTTPS client polls for data.
-      return xTaskCreatePinnedToCore(tacheReseau, "crypto", 16384, nullptr, tskIDLE_PRIORITY,
-                                     nullptr, 0) == pdPASS;
-    },
-    [](QueueHandle_t q) { vQueueDelete(q); });
-}
-
-void dashboardBegin() {
-  vue = Vue::Dashboard;
-  modal = Modal::None;
-  dernierePression = touchRead().pressed;
-  derniereLectureMs = 0;
-  derniereVersionAffichee = 0;
-  dernierAgeAfficheMs = 0;
-
+void dashboardBegin(bool resetHome) {
+  if (resetHome) vue = Vue::Dashboard;
   lireSnapshot();
   if (!snapshotValide) {
     snapshot = DashboardSnapshot{};
@@ -560,46 +369,23 @@ void dashboardBegin() {
   expirePrices();
   for (auto& h : charts) h.expire(time(nullptr));
   dessinerVue();
-  afficherResumeSerie();
 }
 
-void dashboardSetAlertHandler(CryptoAlertHandler handler) {
-  alertHandler = handler;
-}
-
-bool dashboardUpdate() {
-  if (millis() - derniereLectureMs < board::kTouchPollMs) {
-    return false;
-  }
-  derniereLectureMs = millis();
-
-  if (service.failed) dashboardStartNetwork();
-  const TouchPoint point = touchRead();
-  const bool frontAppui = point.readOk && point.pressed && !dernierePression;
-  if (point.readOk) dernierePression = point.pressed;
-
+void dashboardUpdate(const TouchPoint* tap) {
   lireSnapshot();
   const bool expired = expirePrices();
-  if (modal != Modal::None) {
-    if (!frontAppui) return false;
-    const bool close = modal == Modal::Editor
-      ? touchThresholdEditor(point.x, point.y) : touchPriceAlert(point.x, point.y);
-    if (close) {
-      modal = Modal::None;
-      for (auto& h : charts) h.expire(time(nullptr));
-      dessinerVue();
+  if (editing) {
+    if (tap && touchThresholdEditor(tap->x, tap->y)) {
+      editing = false;
+      dashboardBegin(false);
     }
-    return false;
+    return;
   }
 
   readCharts();
   animate();
-  if (frontAppui) {
-    if (DIAG_BTN.contient(point.x, point.y)) {
-      Serial.println("TOUCH DIAG : ouverture du diagnostic.");
-      return true;
-    }
-
+  if (tap) {
+    const auto& point = *tap;
     if (vue == Vue::Dashboard) {
       if (PRIVACY_BTN.contient(point.x, point.y)) {
         const CryptoPrivacy privacy(!cryptoPrivacy().hidden());
@@ -621,18 +407,12 @@ bool dashboardUpdate() {
       dessinerVue();
       Serial.println("TOUCH RETOUR.");
     } else if (ALERTS_BTN.contient(point.x, point.y)) {
-      modal = Modal::Editor;
+      editing = true;
       openThresholdEditor(vue == Vue::DetailBitcoin ? CryptoAsset::Bitcoin : CryptoAsset::Ethereum);
-      return false;
+      return;
     }
   }
 
-  if (takeCryptoAlert(currentAlert)) {
-    modal = Modal::Alert;
-    drawPriceAlert(currentAlert);
-    if (alertHandler) alertHandler(currentAlert);
-    return false;
-  }
   if (expired || (snapshotValide && snapshot.version != derniereVersionAffichee)) {
     derniereVersionAffichee = snapshot.version;
     dessinerVue(false);
@@ -641,6 +421,12 @@ bool dashboardUpdate() {
     dernierAgeAfficheMs = millis();
     dessinerPied(snapshot);
   }
+}
 
-  return false;
+bool dashboardEditing() {
+  return editing;
+}
+
+bool dashboardHome() {
+  return vue == Vue::Dashboard;
 }
