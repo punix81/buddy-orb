@@ -4,9 +4,15 @@
 #include "certificates.h"
 #include "candles.h"
 #include "retry.h"
+#if BUDDY_MEMORY_DIAG
+#include "memory_diag.h"
+#endif
 
 // One request at a time, after the spot quotes. Keep chart errors separate.
 int fetchHistory(bool btc, History& result, uint32_t& retry) {
+#if BUDDY_MEMORY_DIAG
+  memoryDiag::Request measure(btc ? "btc-ohlc" : "eth-ohlc");
+#endif
   WiFiClientSecure client;
   client.setCACert(CA_ISRG);
   HTTPClient http;

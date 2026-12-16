@@ -462,12 +462,19 @@ Le tableau de bord est accessible depuis le diagnostic par le bouton `DASH`. Le 
 
 ### Contenu
 
-- **Total portefeuille** en CHF, calculé comme `quantite BTC × prix BTC + quantite ETH × prix ETH`.
+- **Portefeuille** : total BTC + ETH en CHF et performance estimée sur 24 h en CHF et en pourcentage, à quantités constantes. Un actif détenu en quantité nulle ne requiert aucun cours. Les valeurs indisponibles sont affichées avec `--`. Pour un portefeuille vide, le total et la variation en CHF valent zéro et le pourcentage est indisponible.
 - **Carte tactile BTC** et **carte tactile ETH** : cours CHF et variation 24 h signée, ambre pour BTC et bleu lavande pour ETH. Un appui ouvre une fiche avec les prix CHF/USD et la quantité ; `Retour` revient au tableau de bord.
+- **Confidentialité** : l’œil masque ou réaffiche le total, les quantités et les performances du portefeuille. Les valeurs de marché restent visibles. Le réglage est conservé en NVS.
 - Pied de page : âge de la dernière mise à jour, mention `En cache` si nécessaire et état réseau **sans SSID ni mot de passe**. Les mises à jour ne réinitialisent pas tout l’écran.
-- Si une quantité manque, le total affiche **« Portefeuille a configurer »**. Si les quantités sont renseignées mais qu’un cours manque, il affiche **« Total incomplet »** ; un prix indisponible est remplacé par `--`.
+- Si une quantité manque, le pied de page peut afficher **« Portefeuille a configurer »**. Un cours manquant pour un actif détenu rend le total indisponible. Une variation 24 h manquante peut laisser le total visible.
 - Les erreurs SD ou de configuration sont prioritaires : carte indisponible, fichier absent/illisible, JSON invalide ou configuration refusée, avec une consigne de correction. La lecture de la SD est contrôlée toutes les 5 secondes dans la tâche réseau ; une requête HTTPS en cours peut retarder ce contrôle. Après correction de la SD ou du fichier, redémarrez pour recharger la configuration.
 - Le Wi-Fi affiche une connexion en cours pendant les 15 premières secondes, puis une indisponibilité si la connexion échoue. L’alerte s’efface au rétablissement du lien. Les cours encore disponibles restent affichés en cache.
+
+### Alertes de prix
+
+Dans une fiche BTC ou ETH, touchez `Alertes`, puis `Seuil haut` ou `Seuil bas`. Saisissez une valeur en CHF avec le pavé. La touche `<` efface le dernier caractère. `Enregistrer` active le seuil sélectionné et conserve sa valeur en NVS. `Desactiver` coupe ce seuil en gardant son montant. `Annuler` quitte la fiche de réglage et abandonne les saisies en cours.
+
+Chaque seuil actif prend comme référence le premier nouveau cours valide après le démarrage ou une modification du seuil. La notification apparaît quand un cours plus récent atteint ou franchit le seuil dans le sens choisi. Un cours en cache et les cours successifs du même côté ne déclenchent aucune notification.
 
 ### Bougies en CHF
 
@@ -484,10 +491,10 @@ Après la mise à jour des prix, la carte interroge séparément les [historique
 
 ### Vérifications sur carte
 
-1. Ouvrir `DASH`, attendre la première ligne `MAJ il y a ... s` et vérifier que le total et les deux cartes affichent des valeurs cohérentes.
+1. Ouvrir `DASH`, attendre le premier cours et vérifier que le total, la variation 24 h et les deux cartes affichent des valeurs cohérentes.
 2. Toucher la carte BTC puis `RETOUR`, puis la carte ETH ; la vue détaillée doit s’ouvrir sans retard.
-3. Vérifier que le prix et le total ne changent qu’après un rafraîchissement réussi (5 minutes) ; l’âge `MAJ` doit continuer à progresser.
-4. Couper le Wi-Fi ou retirer la carte : le tactile et `DIAG` doivent rester réactifs ; le total doit passer à **« Total incomplet »** si les prix ne sont plus disponibles.
+3. Vérifier l’actualisation des prix et du total après un rafraîchissement réussi. L’âge du cours continue à progresser entre deux mises à jour.
+4. Couper le Wi-Fi ou retirer la carte. Vérifier le tactile, `DIAG` et l’affichage de `--` quand le total devient indisponible.
 5. Vérifier qu’aucun SSID ni mot de passe n’apparaît à l’écran ou dans le moniteur.
 
 ## Dépannage
@@ -563,7 +570,7 @@ Après la mise à jour des prix, la carte interroge séparément les [historique
 - **Tactile décalé ou inversé :** le firmware affiche les coordonnées brutes et transformées. Ajuster `kTouchSwapXY`, `kTouchInvertX` et `kTouchInvertY`. Le reset partagé GPIO 2 doit être pulsé avant l’initialisation ; c’est fait par `displayBegin()`.
 - **SD non montée :** le firmware essaie CS 5 (connecteur TF intégré, schéma V2.0) puis CS 27 (connecteur SPI externe, manuel V2.0), à 10 MHz puis 4 MHz. Vérifier le format FAT32, réinsérer la carte, tester une autre carte. La détection d’insertion n’est pas câblée.
 - **`/config.json` refusé :** le fichier doit être un objet JSON valide avec `latitude` et `longitude` numériques. Le diagnostic affiche la raison abrégée et le moniteur donne le détail ; aucun contenu du fichier n’est affiché.
-- **« Portefeuille a configurer » :** vérifier `quantites.bitcoin` et `quantites.ethereum` dans `/config.json`, puis redémarrer. **« Total incomplet » :** les quantités sont présentes, mais un cours manque ; attendre un rafraîchissement réussi. Les cartes restent accessibles.
+- **Total `--`**. Vérifier l’état de l’œil et la disponibilité des cours. Si le pied indique **« Portefeuille a configurer »**, renseigner `quantites.bitcoin` et `quantites.ethereum` dans `/config.json`, puis redémarrer.
 - **Le tableau de bord ne se met pas à jour :** le rafraîchissement réussi est espacé de 5 minutes. Après un échec, la logique existante réessaie après 30 s puis 10 minutes. Le tactile reste utilisable pendant l’attente ; `DIAG` reste accessible.
 - **Wi-Fi :** la page de diagnostic seule ne démarre pas le réseau. Le tableau de bord démarre le Wi-Fi uniquement si `wifi_ssid` est renseigné. Ni l’écran ni le moniteur n’affichent le SSID ou le mot de passe.
 
@@ -597,7 +604,7 @@ python3 tests/run.py --arduinojson /chemin/vers/ArduinoJson
 
 Les tests de configuration couvrent les types invalides, la compatibilité des clés historiques, les doublons et les durées bornées. Ceux du lecteur GIF et du bouton couvrent les erreurs de décodage, la dernière image et les rebonds. Les tests du cadran couvrent aussi les changements d’heure en Suisse, les décalages fractionnaires, les fuseaux de l’hémisphère sud, le fonctionnement sans écran météo et l’expiration du décalage de secours.
 
-Les sept suites utilisent `g++`, Python et ArduinoJson **7.4.3**. Une fois la bibliothèque disponible, elles ne nécessitent ni réseau ni carte. Elles ne remplacent ni la compilation des deux environnements PlatformIO ni un essai sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
+Les huit suites utilisent `g++`, Python et ArduinoJson **7.4.3**. La suite crypto NiceMCU couvre aussi la performance du portefeuille, les franchissements et les préférences sur une NVS simulée. Une fois la bibliothèque disponible, elles s’exécutent localement. Pour la validation complète, compiler les deux environnements et essayer le firmware sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
 
 ## Licence
 

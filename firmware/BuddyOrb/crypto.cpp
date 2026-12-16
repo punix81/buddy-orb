@@ -4,6 +4,9 @@
 #include "app.h"
 #include "retry.h"
 #include "certificates.h"
+#if defined(BUDDY_TARGET_NICEMCU) && BUDDY_MEMORY_DIAG
+#include "memory_diag.h"
+#endif
 
 bool recupererCryptos() {
   uint32_t debut = millis();
@@ -25,6 +28,9 @@ bool recupererCryptos() {
     return false;
   }
 
+#if defined(BUDDY_TARGET_NICEMCU) && BUDDY_MEMORY_DIAG
+  memoryDiag::Request measure("spot");
+#endif
   WiFiClientSecure client;
   client.setCACert(CA_ISRG);
   HTTPClient http;

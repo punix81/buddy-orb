@@ -26,7 +26,9 @@ def arduinojson_path(path=None):
 
 def run_tests(path=None, suites=None):
     include = arduinojson_path(path)
-    suites = suites or ('config_input', 'crypto', 'clock', 'clock_service', 'gif_service', 'nicemcu_status', 'nicemcu_candles')
+    suites = suites or ('config_input', 'crypto', 'clock', 'clock_service', 'gif_service',
+                        'nicemcu_status', 'nicemcu_candles', 'nicemcu_crypto')
+    nicemcu = ROOT / 'firmware/NiceMCU'
     with tempfile.TemporaryDirectory(prefix='buddy-orb-tests-') as directory:
         for suite in suites:
             binary = Path(directory) / suite
@@ -38,9 +40,13 @@ def run_tests(path=None, suites=None):
                 sources.append(FIRMWARE / 'clock.cpp')
             if suite == 'gif_service':
                 sources.append(FIRMWARE / 'gif_player.cpp')
+            extra_includes = []
+            if suite == 'nicemcu_crypto':
+                sources.extend([nicemcu / 'crypto_dashboard.cpp', nicemcu / 'crypto_preferences.cpp'])
+                extra_includes = ['-I', str(nicemcu), '-I', str(ROOT / 'tests/native/nicemcu_stubs')]
             subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                             '-I', str(include), '-I', str(FIRMWARE), '-I', str(ROOT / 'tests/native'),
-                            *map(str, sources), '-o', str(binary)], check=True)
+                            *extra_includes, *map(str, sources), '-o', str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
 
 

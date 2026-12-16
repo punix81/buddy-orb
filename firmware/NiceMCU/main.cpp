@@ -1,12 +1,16 @@
 #include <Arduino.h>
 
 #include "board_config.h"
+#include "crypto_preferences.h"
 #include "dashboard.h"
 #include "diagnostic.h"
 #include "display.h"
 #include "logic.h"
 #include "storage.h"
 #include "touch.h"
+#if BUDDY_MEMORY_DIAG
+#include "memory_diag.h"
+#endif
 
 namespace {
 
@@ -22,6 +26,7 @@ bool dashboardInitialise = false;
 void ouvrirDashboard() {
   if (!dashboardInitialise) {
     assurerCryptosDashboard();
+    loadCryptoPreferences();
     dashboardInitialise = true;
   }
   dashboardStartNetwork();
@@ -51,15 +56,24 @@ void setup() {
 
   StorageStatus stockage;
   storageBegin(stockage);
+#if BUDDY_MEMORY_DIAG
+  Serial.printf("MEM psram=%u\n", ESP.getPsramSize());
+#endif
 
 #if BUDDY_BOOT_DASHBOARD
   ouvrirDashboard();
 #else
   ouvrirDiagnostic();
 #endif
+#if BUDDY_MEMORY_DIAG
+  memoryDiag::report("setup");
+#endif
 }
 
 void loop() {
+#if BUDDY_MEMORY_DIAG
+  memoryDiag::poll();
+#endif
   const bool changer = mode == Mode::Diagnostic
     ? diagnosticUpdate()
     : dashboardUpdate();
