@@ -3,6 +3,7 @@
 #include <time.h>
 #include "models.h"
 
+const char* libelleMeteo(int code);
 int32_t decalageHoraire(const struct tm& locale);
 bool memoriserFuseauHoraire(JsonObjectConst doc, time_t maintenant, uint32_t receptionMs);
 bool fuseauDisponible(uint32_t maintenantMs);

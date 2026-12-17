@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
@@ -15,6 +16,7 @@
 
 namespace {
 
+std::atomic<bool> weatherActive{false};
 constexpr uint32_t REFRESH_MS = 300000;
 QueueHandle_t fileSnapshots = nullptr;
 uint32_t versionPubliee = 0;
@@ -31,6 +33,12 @@ const Crypto* trouverCrypto(const char* id) {
 
 void publierSnapshot(StorageIssue stockage) {
   DashboardSnapshot s;
+  s.weather.reading = meteo;
+  s.weather.failed = echecsMeteo != 0;
+  s.weather.zoneValid = fuseau.valide;
+  s.weather.fullRule = fuseau.regleComplete;
+  s.weather.zoneReceived = fuseau.recuMs;
+  strlcpy(s.weather.place, config.lieu, sizeof(s.weather.place));
   s.version = ++versionPubliee;
   s.stockage = stockage;
   s.wifiConfiguree = config.wifiConfiguree;
@@ -92,7 +100,20 @@ void tacheReseau(void*) {
       continue;
     }
 
-    if (millis() - pausedAt < pause) {
+    // CoinGecko backoff also applies to charts, but not to Open-Meteo.
+    const uint32_t now = millis();
+    const bool paused = now - pausedAt < pause;
+    const uint32_t elapsed = now - cryptoDerniereTentativeMs;
+    if (weatherActive.load() && requeteMeteoAutorisee(now) &&
+        (paused || (cryptoTentativeFaite && elapsed < cryptoDelaiTentativeMs &&
+                    cryptoDelaiTentativeMs - elapsed > 15000)) &&
+        WiFi.status() == WL_CONNECTED && heureSynchronisee()) {
+      recupererMeteo();
+      publierSnapshot(stockage);
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      continue;
+    }
+    if (paused) {
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
     }
@@ -144,6 +165,10 @@ WifiState wifiEtat(const DashboardSnapshot& s) {
   if (WiFi.status() == WL_CONNECTED) return WifiState::Connected;
   if (millis() - debutConnexionMs < 15000) return WifiState::Connecting;
   return WifiState::Disconnected;
+}
+
+void setWeatherActive(bool active) {
+  weatherActive.store(active);
 }
 
 void startNetworkService() {

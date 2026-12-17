@@ -6,15 +6,19 @@
 #include "diagnostic.h"
 #include "network_service.h"
 #include "opencode.h"
+#include "clock_weather.h"
 
 namespace {
 
 enum class Screen { App, Applications, Diagnostic };
-constexpr AppView Crypto = {dashboardBegin, dashboardUpdate, dashboardEditing, dashboardHome};
+constexpr AppView CryptoView = {dashboardBegin, dashboardUpdate, dashboardEditing, dashboardHome};
 constexpr AppView OpenCode = {
   buddyBegin, buddyUpdate, [] { return false; }, [] { return true; }
 };
-const AppView* current = &Crypto;
+constexpr AppView ClockWeather = {
+  clockWeatherBegin, clockWeatherUpdate, [] { return false; }, [] { return true; }
+};
+const AppView* current = &CryptoView;
 Screen active = Screen::App;
 bool waitForRelease = false;
 bool touchReady = false;
@@ -24,6 +28,7 @@ CryptoAlertHandler alertHandler = nullptr;
 
 void show(Screen screen, bool resetHome = false) {
   active = screen;
+  setWeatherActive(active == Screen::App && current == &ClockWeather);
   switch (active) {
     case Screen::App:
       startNetworkService();
@@ -40,9 +45,9 @@ void show(Screen screen, bool resetHome = false) {
 }  // namespace
 
 const AppEntry Applications[] = {
-  {"Crypto Dashboard", {12, 48, 296, 54}, &Crypto},
+  {"Crypto Dashboard", {12, 48, 296, 54}, &CryptoView},
   {"OpenCode Buddy", {12, 110, 296, 54}, &OpenCode},
-  {"Clock & Weather", {12, 172, 296, 54}, nullptr}
+  {"Clock & Weather", {12, 172, 296, 54}, &ClockWeather}
 };
 
 void dashboardSetAlertHandler(CryptoAlertHandler handler) {
@@ -53,7 +58,7 @@ void navigationBegin(bool touchOk, bool bootDashboard) {
   touchReady = touchOk;
   held = false;
   notifying = false;
-  current = &Crypto;
+  current = &CryptoView;
   show(bootDashboard ? Screen::App : Screen::Diagnostic, true);
 }
 
@@ -77,7 +82,7 @@ void navigationUpdate(const TouchPoint& point) {
       waitForRelease = false;
     }
     if (diagnosticUpdate(point)) {
-      current = &Crypto;
+      current = &CryptoView;
       show(Screen::App, true);
     }
     return;
@@ -91,6 +96,7 @@ void navigationUpdate(const TouchPoint& point) {
   PriceAlert alert;
   if (takeCryptoAlert(alert)) {
     notifying = true;
+    setWeatherActive(false);
     drawPriceAlert(alert);
     if (alertHandler) alertHandler(alert);
     return;

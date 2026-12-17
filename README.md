@@ -3,7 +3,7 @@
 Buddy Orb est un afficheur **autonome** pour deux cibles :
 
 - **LOLIN S2 Mini (ESP32-S2)** avec écran rond GC9A01 de 240 × 240 pixels : cible historique, cycle GIF → crypto → météo → horloge.
-- **NiceMCU-32S-DEV_2.8IPS (ESP32-D0WD-V3)** avec écran ST7789 240 × 320 en paysage 320 × 240, tactile capacitif CST816D et lecteur microSD intégré : cible de la console crypto de bureau. Elle contient un **tableau de bord crypto** (total CHF + cartes tactiles BTC/ETH) et une **page de diagnostic matériel** (écran, quatre coins tactiles, microSD et `/config.json`). Par défaut, elle démarre sur le tableau de bord ; le bouton `DASH` ouvre le tableau de bord et `DIAG` revient au diagnostic.
+- **NiceMCU-32S-DEV_2.8IPS (ESP32-D0WD-V3)** avec écran ST7789 240 × 320 en paysage 320 × 240, tactile capacitif CST816D et lecteur microSD intégré : cible de la console crypto de bureau. Elle propose **OpenCode Buddy**, **Clock & Weather**, un **tableau de bord crypto** (total CHF + cartes tactiles BTC/ETH) et une **page de diagnostic matériel** (écran, quatre coins tactiles, microSD et `/config.json`). Par défaut, elle démarre sur le tableau de bord ; le bouton `DASH` ouvre le tableau de bord et `DIAG` revient au diagnostic.
 
 Le firmware lit les GIF d’une microSD et peut afficher les cours crypto, la météo et l’heure locale sur la cible LOLIN. Aucun bridge, plugin OpenCode ou ordinateur n’est nécessaire après le téléversement. Le tableau de bord NiceMCU ne se connecte au Wi-Fi qu’avec une configuration valide et n’affiche jamais les identifiants Wi-Fi.
 
@@ -478,11 +478,23 @@ La production réserve le port à NDJSON v1 à 115200 bauds. Chaque trame compor
 
 Le dossier [buddy](firmware/NiceMCU/buddy) reprend le parseur, le modèle d’état et le moteur d’animation de la révision `c4322eb` sous [licence MIT](firmware/NiceMCU/buddy/LICENSE). Les poses de BuddyFace sont adaptées à l’écran paysage avec quatre couleurs indexées et un tampon de 4 224 octets.
 
+## Clock & Weather sur NiceMCU
+
+![Horloge néon et panorama urbain sur NiceMCU, données fictives](docs/ui-preview/clock-weather.png)
+
+Le panorama reste fixe. Seuls les chiffres qui changent et les zones météo modifiées sont redessinés. Après compilation de la cible NiceMCU, lancez `python3 tools/ui-preview/weather.py` avec Pillow et g++ pour reproduire cet aperçu et la [planche des conditions météo](docs/ui-preview/weather-conditions.png).
+
+Touchez `APPS` puis `Clock & Weather` pour afficher le lieu, l’heure locale sur 24 h, la date, le décalage UTC, la température, le ressenti, les conditions et l’âge du relevé. Une alerte crypto interrompt la vue jusqu’à sa fermeture.
+
+La NiceMCU utilise `lieu`, `latitude`, `longitude` et le Wi-Fi de `/config.json`. Les durées `displayMeteo` et `displayHeure` concernent le cycle GIF de la LOLIN. Sur NiceMCU, seules les périodes où l’application est ouverte déclenchent des requêtes HTTPS vers Open-Meteo avec les coordonnées configurées. Une requête déjà lancée peut se terminer après la sortie. Le service réseau réutilise une réponse complète pendant 10 minutes.
+
+L’écran affiche `--:--:--` jusqu’à la synchronisation NTP et la réception d’un fuseau fiable. Hors connexion, l’horloge continue avec les règles locales connues. Un décalage fixe de secours et un relevé météo expirent chacun après une heure.
+
 ## Tableau de bord crypto NiceMCU
 
 Le tableau de bord est accessible depuis le diagnostic par le bouton `DASH`. Le bouton `DIAG` du tableau de bord ramène au diagnostic. La cible PlatformIO active `BUDDY_BOOT_DASHBOARD=1`.
 
-Le bouton `APPS` ouvre le sélecteur. Choisissez `Crypto Dashboard` ou `OpenCode Buddy`. Le bouton `Retour` restaure la vue active. Clock & Weather reste marqué `A VENIR`. Les mises à jour réseau continuent pendant la navigation. Une alerte reçue dans le sélecteur s’affiche immédiatement et sa fermeture restaure le menu. Pendant la saisie d’un seuil ou le diagnostic, les alertes attendent la sortie de la vue.
+Le bouton `APPS` ouvre le sélecteur. Choisissez `Crypto Dashboard`, `OpenCode Buddy` ou `Clock & Weather`. Le bouton `Retour` restaure la vue active. Les mises à jour réseau continuent pendant la navigation. Une alerte reçue dans le sélecteur s’affiche immédiatement et sa fermeture restaure le menu. Pendant la saisie d’un seuil ou le diagnostic, les alertes attendent la sortie de la vue.
 
 ### Contenu
 

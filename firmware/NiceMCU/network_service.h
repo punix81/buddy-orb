@@ -2,8 +2,28 @@
 
 #include "candles.h"
 #include "status.h"
+#include "models.h"
+
+struct WeatherSnapshot {
+  Meteo reading;
+  bool failed = false;
+  bool zoneValid = false;
+  bool fullRule = false;
+  uint32_t zoneReceived = 0;
+  char place[sizeof(Configuration::lieu)]{};
+
+  bool hasTimeZone(uint32_t now) const {
+    return zoneValid && (fullRule || now - zoneReceived <= FUSEAU_OFFSET_MAX_MS);
+  }
+  bool fresh(uint32_t now) const {
+    return reading.valide && now - reading.recuMs <= METEO_MAX_AGE_MS;
+  }
+};
+
+void setWeatherActive(bool active);
 
 struct DashboardSnapshot {
+  WeatherSnapshot weather;
   uint32_t version = 0;
   StorageIssue stockage = StorageIssue::None;
   bool wifiConfiguree = false;
