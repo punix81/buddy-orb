@@ -199,6 +199,44 @@ void multipleSessionsAndFocusTest() {
   assert(a.switchApp && a.app == SmartApp::Crypto);
 }
 
+void lastClientExitTest() {
+  Harness h(SmartMode::Auto, SmartApp::ClockWeather);
+  auto board = twoSessions(BuddyState::PermissionRequired, BuddyState::Idle);
+  board.clients = 2;
+  h.setSessions(board);
+  h.setState(BuddyState::PermissionRequired);
+  assert(h.tick(2000).switchApp && h.smart.notificationVisible());
+  board.rows[0].disconnected = true;
+  board.clients = 1;
+  board.active = 0;
+  h.setSessions(board);
+  h.setState(BuddyState::Idle);
+  assert(!h.tick(2100).switchApp && !board.allDetached());
+  board.rows[1].disconnected = true;
+  board.total = 5;
+  assert(!board.allDetached());  // another session may be outside the window
+  board.clients = 0;
+  h.setSessions(board);
+  h.setState(BuddyState::Offline);
+  const auto exit = h.tick(2200);
+  assert(exit.switchApp && exit.app == SmartApp::ClockWeather);
+  assert(exit.notificationCleared && !h.smart.notificationVisible());
+  assert(!h.tick(2300).switchApp);
+  board = twoSessions(BuddyState::Working, BuddyState::Idle);
+  h.setSessions(board);
+  assert(h.tick(2400).switchApp);
+  board = SessionBoard{};
+  board.known = true;
+  h.setSessions(board);
+  h.setState(BuddyState::Idle);
+  assert(h.tick(2500).switchApp);
+  for (auto mode : {SmartMode::Manual, SmartMode::BuddyOnly}) {
+    Harness pinned(mode, SmartApp::Buddy);
+    pinned.setSessions(board);
+    assert(!pinned.tick(3000).switchApp && pinned.smart.displayedApp() == SmartApp::Buddy);
+  }
+}
+
 void notificationsTest() {
   Harness h(SmartMode::Auto, SmartApp::Crypto);
   h.setState(BuddyState::PermissionRequired);
@@ -504,6 +542,7 @@ int main() {
   appSwitchAndReturnTest();
   weatherReturnAndManualOverrideTest();
   multipleSessionsAndFocusTest();
+  lastClientExitTest();
   notificationsTest();
   disconnectReconnectTest();
   modePersistenceAndBuddyOnlyTest();

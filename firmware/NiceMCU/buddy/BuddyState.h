@@ -117,6 +117,15 @@ struct SessionBoard {
   int8_t manual = -1;
   uint64_t totalTokens = 0;
   SessionRow rows[kSessionWindowMax];
+
+  // A partial window may hide a live session. Idle rows are still connected.
+  bool allDetached() const {
+    if (!known || active || count > kSessionWindowMax || (total > count && clients)) return false;
+    for (uint8_t i = 0; i < count; ++i) {
+      if (!rows[i].disconnected) return false;
+    }
+    return true;
+  }
 };
 
 struct BuddyMetrics {

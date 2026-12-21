@@ -39,15 +39,6 @@ uint8_t aliasNumber(const char* alias) {
   return value >= 1 ? static_cast<uint8_t>(value) : 1;
 }
 
-uint8_t aliasColorIndex(const char* alias) {
-  return static_cast<uint8_t>((aliasNumber(alias) - 1) % kMultiBuddyMax);
-}
-
-uint32_t aliasBlinkPhase(const char* alias) {
-  return static_cast<uint32_t>((aliasNumber(alias) - 1) % kMultiBuddyMax) *
-         kMultiBlinkStaggerMs;
-}
-
 }  // namespace
 
 MultiCellRect multiCellRect(uint8_t count, uint8_t index) {
@@ -73,6 +64,7 @@ void MultiBuddyManager::reset() {
     slots_[i] = Slot{};
     order_[i] = -1;
   }
+  std::memset(identities_, 0, sizeof identities_);
   visibleCount_ = 0;
   selectedSlot_ = -1;
   connected_ = false;
@@ -97,12 +89,12 @@ void MultiBuddyManager::initSlot(uint8_t slotIndex, const char* alias, uint32_t 
   slot = Slot{};
   slot.used = true;
   copyAlias(slot.view.alias, alias);
-  slot.view.colorIndex = aliasColorIndex(alias);
+  slot.view.colorIndex = identities_[aliasNumber(alias)] - 1;
   slot.view.instanceSerial = ++nextInstanceSerial_;
   slot.view.state = BuddyState::Offline;
   slot.lastStatus = BuddyState::Offline;
   slot.lastSeenMs = now;
-  slot.animation.begin(now - aliasBlinkPhase(alias));
+  slot.animation.begin(now - slot.view.colorIndex * kMultiBlinkStaggerMs - aliasNumber(alias) * 37u);
 }
 
 void MultiBuddyManager::updateNotifications(Slot& slot, BuddyState state, uint32_t now) {
@@ -193,6 +185,22 @@ void MultiBuddyManager::update(uint32_t now, const StateManager& model, bool con
       --j;
     }
     rows[j] = value;
+  }
+
+  // Reserve canonical identities and returning aliases before seating newcomers.
+  uint8_t occupied = 0;
+  for (uint8_t i = 0; i < visibleRows; ++i) {
+    const auto n = aliasNumber(board.rows[rows[i]].alias);
+    if (n <= kMultiBuddyMax) identities_[n] = n;
+    if (identities_[n]) occupied |= 1 << (identities_[n] - 1);
+  }
+  for (uint8_t i = 0; i < visibleRows; ++i) {
+    const auto n = aliasNumber(board.rows[rows[i]].alias);
+    if (identities_[n]) continue;
+    uint8_t id = (n - 1) % kMultiBuddyMax;
+    while (occupied & (1 << id)) id = (id + 1) % kMultiBuddyMax;
+    identities_[n] = id + 1;
+    occupied |= 1 << id;
   }
 
   char focusAlias[4] = {0};

@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <algorithm>
-#include <cmath>
+#include "companion.h"
 #include <cstdio>
 #include <cstring>
 
@@ -24,7 +24,7 @@ buddy::MultiBuddyManager multi;
 bool repaint = true;
 bool forceFullRedraw = true;
 
-enum class BuddyViewMode : uint8_t { FullScreen, MultiGrid, Expanded };
+enum class BuddyViewMode : uint8_t { FullScreen, MultiGrid, Expanded, Waiting };
 BuddyViewMode viewMode = BuddyViewMode::FullScreen;
 uint8_t drawnVisibleCount = 0;
 uint8_t drawnGridAdditional = 0;
@@ -33,29 +33,23 @@ buddy::SmartMode drawnGridMode = buddy::SmartMode::Auto;
 struct Expression {
   const char* label;
   uint16_t color;
-  int height, tilt, gazeX, gazeY;
 };
 
-// Poses adapted from OpenCode Buddy's BuddyFace for the landscape visor.
 constexpr Expression expressions[] = {
-  {"Hors ligne", GRIS, 7, 0, 0, 0},
-  {"Disponible", CYAN, 42, 0, 0, 1},
-  {"Reflexion", BLEU_ETH, 50, -3, -5, -4},
-  {"Redaction", CYAN, 36, -2, 4, 0},
-  {"En action", CYAN, 27, 0, 1, 2},
-  {"Autorisation requise", AMBRE, 57, 0, 0, -2},
-  {"Reponse attendue", PINK, 43, -9, 4, -3},
-  {"Termine", VERT, 20, 0, 0, 0},
-  {"Erreur", ROUGE, 35, 4, -2, 4},
-  {"Compactage", BLEU_ETH, 22, 0, 0, 0},
-  {"Nouvel essai", AMBRE, 33, 3, 6, -1},
-  {"Interrompu", PINK, 21, 0, 0, 0}
+  {"Hors ligne", GRIS},
+  {"Disponible", CYAN},
+  {"Reflexion", BLEU_ETH},
+  {"Redaction", CYAN},
+  {"En action", CYAN},
+  {"Autorisation requise", AMBRE},
+  {"Reponse attendue", PINK},
+  {"Termine", VERT},
+  {"Erreur", ROUGE},
+  {"Compactage", BLEU_ETH},
+  {"Nouvel essai", AMBRE},
+  {"Interrompu", PINK}
 };
 static_assert(sizeof(expressions) / sizeof(Expression) == unsigned(BuddyState::Count));
-
-// Session identity palette: S01 cyan, S02 violet, S03 teal, S04 electric blue.
-// Orange, red and green stay reserved for alerts.
-constexpr uint16_t multiAccents[buddy::kMultiBuddyMax] = {CYAN, 0xB15F, 0x06F2, 0x2B7F};
 
 const char* stateLabel(BuddyState state) {
   return expressions[unsigned(state)].label;
@@ -63,7 +57,9 @@ const char* stateLabel(BuddyState state) {
 
 const char* compactStateLabel(BuddyState state) {
   switch (state) {
-    case BuddyState::PermissionRequired: return "Autorisation";
+    case BuddyState::PermissionRequired: return "Accord ?";
+    case BuddyState::Retrying: return "Reprise";
+    case BuddyState::Compacting: return "Condense";
     case BuddyState::UserInputRequired: return "Reponse";
     default: return stateLabel(state);
   }
@@ -91,151 +87,25 @@ uint16_t alertColor(MultiAlert alert, uint16_t normal) {
 }
 
 uint16_t slotAccent(const buddy::MultiBuddyView& view) {
-  return multiAccents[view.colorIndex % buddy::kMultiBuddyMax];
+  return buddy::Companion::accent(view.colorIndex);
 }
 
-// Four indexed colors, 4 224 bytes. Only one buffer exists; full-screen and
-// multi-cell faces are rendered sequentially and blitted to their region.
-class Visor : public Adafruit_GFX {
- public:
-  static constexpr int Width = 176, Height = 96;
-  enum Ink { Surface, Dark, Accent, Shine };
-  Visor() : Adafruit_GFX(Width, Height) {}
+buddy::Companion face;
+uint32_t transitionStart;
+int transitionId = -1;
 
-  void drawPixel(int16_t x, int16_t y, uint16_t ink) override {
-    if (x < 0 || y < 0 || x >= Width || y >= Height) return;
-    auto& pixel = pixels[y][x / 4];
-    const int shift = (x % 4) * 2;
-    pixel = (pixel & ~(3 << shift)) | (ink << shift);
-  }
-
-  void prepare(BuddyState state, const buddy::MotionFrame& frame) {
-    memset(pixels, 0, sizeof(pixels));
-    const auto& pose = expressions[unsigned(state)];
-    accent_ = pose.color;
-    const auto& previous = expressions[unsigned(frame.previous)];
-    // Cubic ease-out on the pose transition, computed from the monotonic age.
-    const int progress = frame.quiet ? 256 : int(std::min<uint32_t>(frame.age, 240) * 256 / 240);
-    const int eased = progress * progress * (768 - 2 * progress) / 65536;
-    const int drift = frame.quiet ? 0 : int(3 * sinf((frame.elapsedMs % 4800) * 0.001309f));
-    const bool busy = state == BuddyState::Thinking || state == BuddyState::Working;
-    const int step = frame.quiet ? 1 : frame.activityStep;
-    const int glance = busy ? (step - 1) * 5 : 0;
-    const int height = previous.height + (pose.height - previous.height) * eased / 256;
-    const int h = std::max(6, height - (height - 6) * frame.lid / 255);
-    const int tilt = previous.tilt + (pose.tilt - previous.tilt) * eased / 256;
-    for (int side : {-1, 1}) {
-      const int x = 88 + side * 40;
-      const int y = 40 + side * tilt + drift / 2;
-      const int top = y - h / 2;
-      fillRoundRect(x - 31, top, 62, h, std::min(21, h / 2), Accent);
-      if (state == BuddyState::Success) {
-        fillCircle(x, y + 24, 26, Surface);
-      } else if (h >= 12) {
-        const int ph = std::min(32, h - 8);
-        const int py = std::clamp(y + pose.gazeY - ph / 2, top + 3, top + h - ph - 2);
-        const int px = x + pose.gazeX + drift + glance;
-        fillRoundRect(px - 14, py, 28, ph, std::min(12, ph / 2), Dark);
-        if (ph >= 10) {
-          fillRoundRect(px - 9, py + 3, 9, 5, 2, Shine);
-          fillCircle(px + 7, py + ph - 4, 2, Accent);
-        }
-        if (state == BuddyState::Working || state == BuddyState::Error) {
-          const int slope = state == BuddyState::Error ? side : -side;
-          fillTriangle(x - 31, top, x + 31, top, x + slope * 31, top + 10, Surface);
-        }
-      }
-    }
-
-    // Mouth and activity indicators keep each protocol state readable by shape,
-    // not colour alone, and derive from monotonic time so snapshots never
-    // restart a long task's animation. Quiet mode pins this phase to zero.
-    const uint32_t motionMs = frame.quiet ? 0 : frame.elapsedMs;
-    if (state == BuddyState::Thinking) {
-      for (int i = 0; i < 3; ++i) {
-        fillCircle(76 + 12 * i, 81, i == step ? 4 : 2, Accent);
-      }
-    } else if (state == BuddyState::Working || state == BuddyState::Compacting) {
-      const int lit = state == BuddyState::Working ? step : int((motionMs / 350) % 3);
-      for (int i = 0; i < 3; ++i) {
-        fillRoundRect(72 + 12 * i, 79, 8, 4, 2, i == lit ? Shine : Accent);
-      }
-    } else if (state == BuddyState::Generating) {
-      for (int i = 0; i < 7; ++i) {
-        const int wave = 3 + std::abs(int((motionMs / 90 + i * 3) % 14) - 7);
-        fillRoundRect(69 + 6 * i, 81 - wave / 2, 3, wave, 1, i == 3 ? Shine : Accent);
-      }
-    } else if (state == BuddyState::Retrying) {
-      const int lit = int((motionMs / 250) % 3);
-      for (int i = 0; i < 3; ++i) {
-        fillCircle(76 + 12 * i, 81, i == lit ? 3 : 2, i == lit ? Shine : Accent);
-      }
-    } else if (state == BuddyState::PermissionRequired) {
-      fillRoundRect(85, 72, 6, 12, 2, Accent);
-      fillCircle(88, 89, 2, Accent);
-    } else if (state == BuddyState::UserInputRequired) {
-      drawCircle(88, 74, 5, Accent);
-      fillRect(87, 78, 2, 5, Accent);
-      fillCircle(88, 87, 2, Accent);
-    } else if (state == BuddyState::Idle || state == BuddyState::Success ||
-               state == BuddyState::Error) {
-      const int bend = state == BuddyState::Error ? -5 : 5;
-      drawLine(75, 80, 88, 80 + bend, Accent);
-      drawLine(88, 80 + bend, 101, 80, Accent);
-    } else if (state == BuddyState::Interrupted) {
-      fillRoundRect(81, 74, 4, 12, 1, Accent);
-      fillRoundRect(91, 74, 4, 12, 1, Accent);
-    } else if (state == BuddyState::Offline) {
-      drawFastHLine(78, 81, 20, Accent);
-    }
-    if (state == BuddyState::Success && !frame.quiet && frame.age < 1700) {
-      const int y = 68 - int(frame.age / 220);
-      drawFastHLine(34, y, 5, Shine);
-      drawFastVLine(36, y - 2, 5, Shine);
-      drawFastHLine(138, y + 4, 4, Shine);
-      drawFastVLine(140, y + 2, 4, Shine);
-    }
-  }
-
-  void blit(int16_t destX, int16_t destY, int16_t destW, int16_t destH) {
-    if (destW <= 0 || destH <= 0) return;
-    if (destW > Width) destW = Width;
-    if (destH > Height) destH = Height;
-    const uint16_t palette[] = {CARTE, FOND, accent_, BLANC};
-    uint16_t line[Width];
-    tft.startWrite();
-    tft.setAddrWindow(destX, destY, destW, destH);
-    for (int y = 0; y < destH; ++y) {
-      const int sy = (y * Height) / destH;
-      for (int x = 0; x < destW; ++x) {
-        const int sx = (x * Width) / destW;
-        line[x] = palette[(pixels[sy][sx / 4] >> (2 * (sx % 4))) & 3];
-      }
-      tft.writePixels(line, destW);
-    }
-    tft.endWrite();
-  }
-
-  void render(BuddyState state, const buddy::MotionFrame& frame,
-              int16_t destX, int16_t destY, int16_t destW, int16_t destH) {
-    prepare(state, frame);
-    blit(destX, destY, destW, destH);
-  }
-
- private:
-  uint16_t accent_ = 0;
-  uint8_t pixels[Height][Width / 4]{};
-};
-
-Visor visor;
+int rebound(uint8_t id) {
+  const uint32_t age = millis() - transitionStart;
+  if (transitionId != id || age >= 320 || bridgeLink.quiet()) return 0;
+  return age < 120 ? int(age)/40 : (320-int(age))/66;
+}
 
 void headerButton(const Rect& r, const char* text) {
-  tft.drawRect(r.x + 3, 5, r.w - 6, 26, FILET);
-  texteAjuste(text, r.x + 4, 8, r.w - 8, 20, CYAN, FOND, TextSize::Default, TextAlign::Center);
+  tft.fillRoundRect(r.x + 3, 5, r.w - 6, 26, 10, CARTE);
+  texteAjuste(text, r.x + 7, 8, r.w - 14, 20, CYAN, CARTE, TextSize::Default, TextAlign::Center);
 }
 
 void drawModeBadge(uint8_t additional = 0) {
-  tft.drawRect(BuddyModeButton.x + 3, 5, BuddyModeButton.w - 6, 26, FILET);
   char label[28];
   formatModeBadge(label, sizeof(label), additional);
   texteAjuste(label, BuddyModeButton.x + 6, 8, BuddyModeButton.w - 12, 20,
@@ -243,7 +113,6 @@ void drawModeBadge(uint8_t additional = 0) {
 }
 
 void drawBackBadge() {
-  tft.drawRect(BuddyModeButton.x + 3, 5, BuddyModeButton.w - 6, 26, FILET);
   texteAjuste("< RETOUR GRILLE", BuddyModeButton.x + 6, 8, BuddyModeButton.w - 12, 20,
               CYAN, FOND, TextSize::Small, TextAlign::Center);
 }
@@ -303,8 +172,6 @@ void beginFullScreen() {
   headerButton(DiagButton, "DIAG >");
   drawModeBadge();
   tft.drawFastHLine(12, 35, 296, FILET);
-  tft.fillRoundRect(47, 44, 226, 112, 24, CARTE);
-  tft.drawRoundRect(47, 44, 226, 112, 24, FILET);
   drawMetricsStatic();
   repaint = true;
 }
@@ -327,7 +194,7 @@ void updateFullScreen(uint32_t now, const buddy::StateManager& model, bool conne
   static char lastTokens[12]{};
   static char lastSessions[8]{};
   static char lastTools[12]{};
-  static char lastMode[24]{};
+  static char lastMode[28]{};
   const bool statusChanged = strcmp(status, lastStatus) != 0;
   const bool durationChanged = strcmp(metrics.duration, lastDuration) != 0;
   const bool tokensChanged = strcmp(metrics.tokens, lastTokens) != 0;
@@ -341,7 +208,7 @@ void updateFullScreen(uint32_t now, const buddy::StateManager& model, bool conne
 
   const auto& pose = expressions[unsigned(state)];
   if (repaint || changed || due) {
-    visor.render(state, animation.frame(), 72, 52, 176, 96);
+    face.render(multi.info(0).colorIndex, state, animation.frame(), 46, 36, 228, 123);
     animation.markPushed(now);
   }
   if (repaint || changed) {
@@ -387,12 +254,13 @@ struct GridCellCache {
   uint32_t input = 0;
   uint32_t output = 0;
   uint8_t colorIndex = 0;
+  uint32_t image = 0;
 };
 
 GridCellCache gridCache[buddy::kMultiBuddyMax];
 
 void invalidateGridCache() {
-  for (auto& cache : gridCache) cache.valid = false;
+  for (auto& cache : gridCache) cache = {};
 }
 
 void beginMultiGrid() {
@@ -416,49 +284,46 @@ void drawGridTokens(const buddy::MultiBuddyView& view, const buddy::MultiCellRec
   buddy::formatSmartCount(view.input, view.inputKnown, input, sizeof(input));
   buddy::formatSmartCount(view.output, view.outputKnown, output, sizeof(output));
   snprintf(tokens, sizeof(tokens), "IN %s   OUT %s", input, output);
-  texteAjuste(tokens, cell.x + 8, cell.y + 160, cell.w - 16, 16,
+  texteAjuste(tokens, cell.x + 8, cell.y + 181, cell.w - 16, 16,
               GRIS, FOND, TextSize::Default, TextAlign::Center);
 }
 
-void drawGridCellFull(uint8_t index, const buddy::MultiBuddyView& view,
-                      const buddy::MultiCellRect& cell, uint8_t visibleCount) {
-  const uint16_t accent = slotAccent(view);
-  const uint16_t border = alertColor(view.alert, accent);
-  tft.fillRect(cell.x, cell.y, cell.w, cell.h, FOND);
-  tft.drawRect(cell.x, cell.y, cell.w, cell.h, border);
-  if (view.alert != MultiAlert::None) {
-    tft.drawRect(cell.x + 1, cell.y + 1, cell.w - 2, cell.h - 2, border);
+void drawGridFaceOnly(uint8_t index, const buddy::MultiBuddyView& view,
+                      const buddy::MultiCellRect& cell, uint8_t count) {
+  // Both neighbours share a brief glance window, keeping their own clocks.
+  int look = 0;
+  const auto& frame = multi.frame(index);
+  if (!frame.quiet && view.state == BuddyState::Idle && (index^1) < count) {
+    const uint32_t phase = millis()%11900;
+    if (phase >= 8500 && phase < 9800) look = index%2 ? -2 : 2;
   }
-  const char* modelText = view.model[0] != '\0' ? view.model : "--";
-  if (visibleCount == 2) {
-    texteAjuste(view.alias, cell.x + 8, cell.y + 10, 46, 18,
-                accent, FOND, TextSize::Small);
-    texteAjuste(modelText, cell.x + 56, cell.y + 12, 86, 16,
-                GRIS, FOND, TextSize::Default);
-    visor.render(view.state, multi.frame(index), cell.x + 3, cell.y + 40, 154, 84);
-    texteAjuste(compactStateLabel(view.state), cell.x + 8, cell.y + 132, cell.w - 16, 20,
-                border, FOND, TextSize::Small, TextAlign::Center);
-    drawGridTokens(view, cell);
-    if (view.focus) drawFocusDiamond(cell.x + cell.w - 12, cell.y + 18);
-  } else {
-    texteAjuste(view.alias, cell.x + 6, cell.y + 4, 42, 14,
-                accent, FOND, TextSize::Small);
-    texteAjuste(modelText, cell.x + 46, cell.y + 5, 96, 14,
-                GRIS, FOND, TextSize::Default);
-    visor.render(view.state, multi.frame(index), cell.x + 25, cell.y + 20, 110, 60);
-    texteAjuste(compactStateLabel(view.state), cell.x + 6, cell.y + 81, cell.w - 12, 17,
-                border, FOND, TextSize::Small, TextAlign::Center);
-    if (view.focus) drawFocusDiamond(cell.x + cell.w - 11, cell.y + 11);
-  }
+  const bool dual = count == 2;
+  face.render(view.colorIndex, view.state, frame, cell.x + (dual ? 0 : 8),
+              cell.y + (dual ? 26 : 0), dual ? 160 : 144, dual ? 112 : 83,
+              look, rebound(view.colorIndex), &gridCache[index].image);
 }
 
-void drawGridFaceOnly(uint8_t index, const buddy::MultiBuddyView& view,
-                      const buddy::MultiCellRect& cell, uint8_t visibleCount) {
-  if (visibleCount == 2) {
-    visor.render(view.state, multi.frame(index), cell.x + 3, cell.y + 40, 154, 84);
-  } else {
-    visor.render(view.state, multi.frame(index), cell.x + 25, cell.y + 20, 110, 60);
+void drawGridCellFull(uint8_t index, const buddy::MultiBuddyView& view,
+                      const buddy::MultiCellRect& cell, uint8_t count) {
+  const uint16_t accent = slotAccent(view);
+  const uint16_t color = alertColor(view.alert, BLANC);
+  const bool dual = count == 2;
+  const int y = cell.y + (dual ? 5 : 83);
+  drawGridFaceOnly(index, view, cell, count);
+  tft.fillRect(cell.x, y, 14, 19, FOND);
+  if (view.focus) drawFocusDiamond(cell.x + 8, y + 9);
+  texteAjuste(view.alias, cell.x + 15, y, 38, 19, accent, FOND, TextSize::Small);
+  if (dual) {
+    static const char* const names[] = {"BYTE", "NOVA", "SPARK", "MINT"};
+    texteAjuste(names[view.colorIndex], cell.x + 56, y, 96, 19, accent, FOND,
+                TextSize::Small, TextAlign::Center);
+    texteAjuste(view.model[0] ? view.model : "--", cell.x + 8, cell.y + 164, 144, 16,
+                GRIS, FOND, TextSize::Default, TextAlign::Center);
+    drawGridTokens(view, cell);
   }
+  texteAjuste(compactStateLabel(view.state), cell.x + (dual ? 5 : 55),
+              dual ? cell.y + 140 : y, dual ? 150 : 104, 19, color, FOND,
+              TextSize::Small, TextAlign::Center);
 }
 
 bool gridCellChanged(const GridCellCache& cache, const buddy::MultiBuddyView& view) {
@@ -573,8 +438,6 @@ void drawExpandedFull(const buddy::MultiBuddyView& view, const buddy::MotionFram
   headerButton(DiagButton, "DIAG >");
   drawBackBadge();
   tft.drawFastHLine(12, 35, 296, FILET);
-  tft.fillRoundRect(47, 44, 226, 112, 24, CARTE);
-  tft.drawRoundRect(47, 44, 226, 112, 24, border);
   texteAjuste(view.alias, 12, 158, 52, 14, accent, FOND, TextSize::Small);
   texteAjuste(view.model[0] != '\0' ? view.model : "--", 68, 159, 240, 13,
               GRIS, FOND, TextSize::Default);
@@ -583,7 +446,7 @@ void drawExpandedFull(const buddy::MultiBuddyView& view, const buddy::MotionFram
   drawExpandedTokens(view);
   drawExpandedGlobal();
   texteAjuste(status, 12, 226, 296, 13, GRIS, FOND, TextSize::Default, TextAlign::Center);
-  visor.render(view.state, frame, 72, 52, 176, 96);
+  face.render(view.colorIndex, view.state, frame, 48, 36, 224, 121, 0, rebound(view.colorIndex));
 }
 
 void updateExpanded(uint32_t now, const buddy::StateManager& model, bool connected) {
@@ -629,7 +492,6 @@ void updateExpanded(uint32_t now, const buddy::StateManager& model, bool connect
     strlcpy(expandedCache.model, view.model, sizeof(expandedCache.model));
   }
   if (expandedCache.state != view.state || expandedCache.alert != view.alert) {
-    tft.drawRoundRect(47, 44, 226, 112, 24, border);
     texteAjuste(stateLabel(view.state), 12, 172, 296, 23, border, FOND,
                 TextSize::Medium, TextAlign::Center);
     expandedCache.state = view.state;
@@ -659,12 +521,26 @@ void updateExpanded(uint32_t now, const buddy::StateManager& model, bool connect
     strlcpy(expandedCache.status, status, sizeof(expandedCache.status));
   }
   if (changed || due) {
-    visor.render(view.state, *frame, 72, 52, 176, 96);
+    face.render(view.colorIndex, view.state, *frame, 48, 36, 224, 121, 0, rebound(view.colorIndex));
     multi.markPushed(static_cast<uint8_t>(index), now);
   }
 }
 
+void drawWaiting() {
+  tft.fillScreen(FOND);
+  headerButton(AppsButton, "APPS");
+  headerButton(DiagButton, "DIAG >");
+  tft.drawFastHLine(12, 35, 296, FILET);
+  for (int i = -1; i <= 1; ++i)
+    tft.fillCircle(160 + i * 16, 99, 4, i ? BLEU_ETH : CYAN);
+  texteAjuste("En attente", 12, 117, 296, 30, BLANC, FOND,
+              TextSize::Medium, TextAlign::Center);
+  texteAjuste("Ouvrez une session OpenCode", 12, 154, 296, 24, CYAN, FOND,
+              TextSize::Small, TextAlign::Center);
+}
+
 BuddyViewMode desiredView() {
+  if (multi.boardKnown() && !multi.count()) return BuddyViewMode::Waiting;
   if (multi.count() < 2) return BuddyViewMode::FullScreen;
   return multi.hasSelection() ? BuddyViewMode::Expanded : BuddyViewMode::MultiGrid;
 }
@@ -718,6 +594,10 @@ bool buddyExpandedActive() {
 }
 
 void buddyCloseExpanded() {
+  if (multi.hasSelection()) {
+    transitionStart = millis();
+    transitionId = multi.selectedInfo()->colorIndex;
+  }
   multi.clearSelection();
 }
 
@@ -738,7 +618,11 @@ void buddyUpdate(const TouchPoint* tap) {
     for (uint8_t i = 0; i < count; ++i) {
       const buddy::MultiCellRect cell = buddy::multiCellRect(count, i);
       if (cell.contains(tap->x, tap->y)) {
-        if (multi.select(multi.info(i).alias)) forceFullRedraw = true;
+        if (multi.select(multi.info(i).alias)) {
+          transitionId = multi.info(i).colorIndex;
+          transitionStart = now;
+          forceFullRedraw = true;
+        }
         break;
       }
     }
@@ -753,6 +637,11 @@ void buddyUpdate(const TouchPoint* tap) {
     drawnVisibleCount = multi.count();
     forceFullRedraw = false;
     switch (viewMode) {
+      case BuddyViewMode::Waiting:
+        drawWaiting();
+        drawModeBadge();
+        drawnGridMode = buddySmartController().mode();
+        break;
       case BuddyViewMode::FullScreen: beginFullScreen(); break;
       case BuddyViewMode::MultiGrid: beginMultiGrid(); break;
       case BuddyViewMode::Expanded: expandedCache.valid = false; break;
@@ -760,6 +649,12 @@ void buddyUpdate(const TouchPoint* tap) {
   }
 
   switch (viewMode) {
+    case BuddyViewMode::Waiting:
+      if (drawnGridMode != buddySmartController().mode()) {
+        drawModeBadge();
+        drawnGridMode = buddySmartController().mode();
+      }
+      break;
     case BuddyViewMode::FullScreen: updateFullScreen(now, model, connected); break;
     case BuddyViewMode::MultiGrid: updateMultiGrid(now); break;
     case BuddyViewMode::Expanded: updateExpanded(now, model, connected); break;

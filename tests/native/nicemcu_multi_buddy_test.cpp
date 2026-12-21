@@ -69,6 +69,25 @@ int8_t findVisible(const MultiBuddyManager& multi, const char* alias) {
   return -1;
 }
 
+void identityWindowTest() {
+  Fixture f;
+  auto board = makeBoard(4);
+  setRow(board, 2, "S05", BuddyState::Idle);
+  setRow(board, 3, "S09", BuddyState::Idle);
+  f.apply(board, 100);
+  for (int i = 0; i < 4; ++i) assert(f.multi.info(i).colorIndex == i);
+  // Evict both aliases, then return without the original neighbours.
+  f.apply(makeBoard(4), 200);
+  board = makeBoard(2);
+  setRow(board, 0, "S05", BuddyState::Working);
+  setRow(board, 1, "S09", BuddyState::Thinking);
+  f.apply(board, 300);
+  assert(f.multi.info(0).colorIndex == 2 && f.multi.info(1).colorIndex == 3);
+  ++f.epoch;
+  f.apply(board, 400);
+  assert(f.multi.info(0).colorIndex == 0 && f.multi.info(1).colorIndex == 1);
+}
+
 void layoutsTest() {
   const MultiCellRect full = multiCellRect(0, 0);
   assert(full.x == 0 && full.y == 0 && full.w == 320 && full.h == 240);
@@ -547,6 +566,7 @@ void wireProtocolTest() {
 }  // namespace
 
 int main() {
+  identityWindowTest();
   layoutsTest();
   transitionCountsTest();
   focusAndIdentityTest();

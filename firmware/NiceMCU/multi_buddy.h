@@ -90,6 +90,7 @@ class MultiBuddyManager {
   void initSlot(uint8_t slotIndex, const char* alias, uint32_t now);
   void updateNotifications(Slot& slot, BuddyState state, uint32_t now);
 
+  uint8_t identities_[100]{};  // S01..S99, one-based, retained across window changes
   Slot slots_[kMultiBuddyMax];
   int8_t order_[kMultiBuddyMax] = {-1, -1, -1, -1};
   uint8_t visibleCount_ = 0;

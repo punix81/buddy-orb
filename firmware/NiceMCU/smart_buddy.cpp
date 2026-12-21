@@ -337,9 +337,21 @@ SmartAction SmartBuddy::update(uint32_t now, const StateManager& model, bool lin
     }
   }
 
+  // STATE and SESSIONS arrive separately. Wait for agreement before clearing
+  // a prompt or returning from an automatic switch.
+  const bool closed = connected_ && board.allDetached() && !busyNow &&
+                      (state == BuddyState::Idle || state == BuddyState::Offline) &&
+                      !metrics.pendingPermissions && !metrics.pendingQuestions;
+  if (closed && notificationVisible_) {
+    dismissNotification();
+    action.notificationCleared = true;
+  }
   const bool stableRest = !connected_ || (state == BuddyState::Idle && !busyNow);
   if (mode_ == SmartMode::Auto && autoOverride_) {
-    if (stableRest) {
+    if (closed) {
+      autoOverride_ = false;
+      returnPending_ = false;
+    } else if (stableRest) {
       if (!returnPending_) {
         returnPending_ = true;
         restSince_ = now;

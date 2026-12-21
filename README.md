@@ -476,7 +476,7 @@ npm run live -- --port /dev/ttyUSB0
 
 La production réserve le port à NDJSON v1 à 115200 bauds. Chaque trame comporte au maximum 2048 octets, saut de ligne compris. Le firmware annonce sa présence toutes les trois secondes en attente de connexion. Le profil [diagnostic mémoire](docs/phase-1-2.md) réserve ce port aux traces et suspend le bridge. L’ouverture du port peut redémarrer la carte.
 
-Le dossier [buddy](firmware/NiceMCU/buddy) reprend le parseur, le modèle d’état et le moteur d’animation de la révision `c4322eb` sous [licence MIT](firmware/NiceMCU/buddy/LICENSE). Les poses de BuddyFace sont adaptées à l’écran paysage avec quatre couleurs indexées et un tampon de 4 224 octets.
+Le dossier [buddy](firmware/NiceMCU/buddy) reprend le parseur, le modèle d’état et le moteur d’animation de la révision `c4322eb` sous [licence MIT](firmware/NiceMCU/buddy/LICENSE). Le rendu NiceMCU utilise un tampon partagé de 4 200 octets et 16 couleurs indexées par personnage.
 
 ### Smart Buddy : modes, métriques et notifications
 
@@ -488,17 +488,29 @@ Le compagnon contextuel ajoute trois modes, mémorisés dans la NVS (`opencode/a
 
 Le mode se change avec l’en-tête `BUDDY // …` de l’écran Buddy ou le bouton `MODE …` du sélecteur `Applications`. Les notifications couvrent l’autorisation requise, la réponse attendue, l’erreur et la fin de tâche ; leur fermeture est purement locale et n’approuve ni ne répond à rien dans OpenCode. L’écran Buddy affiche le visage animé, l’état, la durée de la tâche (`elapsedSeconds`), les tokens consommés, les sessions actives, les outils utilisés et l’état de la liaison USB. Les valeurs non reçues restent `--`.
 
-### Multi-Buddy adaptatif (Phase 3.4)
+### Multi-Buddy · Phase 3.5
 
-Le compagnon s’adapte au nombre de sessions connectées de la fenêtre `sessions` du bridge (quatre lignes maximum, session détachée exclue) :
+![BYTE, NOVA, SPARK et MINT sur NiceMCU, sessions fictives](docs/multi-buddy/demo.gif)
 
-- **0 ou 1 session** : interface Buddy plein écran existante conservée, y compris les modes AUTO/MANUAL/BUDDY ONLY et les notifications globales.
-- **2 sessions** : deux colonnes de 160 px ; chaque Buddy dispose d’un visage agrandi (154 × 84), de son alias, de son modèle, de son état et des tokens input/output disponibles.
-- **3 sessions** : deux cellules en haut et une cellule centrée en bas, de tailles identiques.
-- **4 sessions** : grille 2×2 de cellules 160 × 102 ; un bandeau de navigation commun de 36 px (`APPS`, mode, `DIAG`) reste visible, d’où la hauteur adaptée par rapport aux 120 px de référence.
-- **Plus de 4 sessions** : seules les quatre lignes transmises sont affichées ; l’en-tête indique `+N` lorsque `total > count`. La fenêtre glissante du bridge ne permet pas d’identifier les sessions hors fenêtre : limitation documentée.
+**BYTE** porte un casque cyan, **NOVA** des lunettes lavande, **SPARK** des oreilles corail et **MINT** une antenne menthe. Les alias S01 à S04 gardent ces identités. Les autres conservent leur attribution pendant la connexion.
 
-Chaque session possède son propre contexte d’animation indexé par l’alias stable (états et transitions indépendants, clignements décalés, identité conservée lors des changements de disposition et de focus, contextes reconstruits après un nouveau handshake). La palette d’identité est `S01` cyan, `S02` violet, `S03` turquoise, `S04` bleu électrique ; orange, rouge et vert restent réservés aux alertes (`permission_required`/`user_input_required`, erreur, réussite temporaire avec déduplication par session et événement). Un appui sur une cellule ouvre la vue individuelle (alias, modèle, état, tokens input/output, ligne `GLOBAL` explicitement limitée aux compteurs globaux actifs/suivies/clients) ; le bouton central `< RETOUR GRILLE` revient à la grille, et la sélection est abandonnée si la session disparaît ou devient détachée. La sélection locale ne modifie jamais le focus du bridge. Un seul tampon de visage de 4 224 octets est réutilisé pour les quatre cellules, avec redessin partiel des visages et des zones modifiées.
+La fenêtre du bridge affiche jusqu’à quatre sessions connectées. Le bandeau de 36 px conserve APPS, le mode et DIAG. Il indique aussi les sessions supplémentaires avec `+N`.
+
+- Seul, le compagnon garde les métriques globales, les notifications et les modes AUTO, MANUAL et BUDDY ONLY.
+- À deux, chaque colonne affiche le nom, l’alias, le modèle et les tokens en entrée et en sortie.
+- À trois ou quatre, chaque cellule de 160 × 102 px privilégie le visage, l’alias et l’état. Le troisième compagnon est centré si la rangée reste libre.
+
+Touchez un compagnon pour retrouver son modèle et ses tokens. La ligne GLOBAL indique les sessions actives, les sessions suivies et le nombre de clients. Le bouton central ramène à la grille. La sélection disparaît si la session se détache ou quitte la fenêtre. Elle ne change jamais le focus du bridge et ne valide aucune autorisation.
+
+#### Fermer le Buddy en quittant OpenCode
+
+Avec le plugin Buddy installé et le bridge lancé, exécutez `opencode --standalone` depuis le dossier de travail dans chaque terminal. Le lanceur [tools/opencode-buddy](tools/opencode-buddy) fournit la même commande et transmet les arguments à OpenCode. Cette option donne à chaque terminal son propre serveur. Avec le service partagé par défaut, quitter l’interface peut laisser le plugin connecté.
+
+Utilisez `/exit` ou quittez avec `Ctrl+C` en suivant la confirmation du terminal. Une simple interruption de tâche conserve le Buddy. Quand le plugin se déconnecte, le bridge détache ses sessions. Une notification de fin peut rester jusqu’à son expiration. Les sessions des autres clients restent affichées, y compris celles au repos. Le plugin peut restaurer les conversations récentes du même dossier au prochain lancement.
+
+Après la dernière fermeture, AUTO revient à l’application précédente si le basculement vers Buddy était automatique. Si vous avez choisi Buddy manuellement ou en mode BUDDY ONLY, [l’écran d’attente](docs/multi-buddy/preview-waiting.png) remplace le dernier visage. Les conversations restent dans l’historique OpenCode.
+
+[Galerie, choix graphiques et simulateur local](docs/multi-buddy/README.md)
 
 ## Clock & Weather sur NiceMCU
 
