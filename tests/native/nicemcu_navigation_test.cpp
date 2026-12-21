@@ -16,6 +16,9 @@ static buddy::StateManager navigationModel;
 static bool navigationConnected = false;
 static int buddyNoticeDraws = 0;
 static buddy::SmartNotificationKind buddyNoticeKind = buddy::SmartNotificationKind::None;
+static bool navigationMultiVisible = false;
+static bool navigationExpandedActive = false;
+static int expandedClosed = 0;
 buddy::SmartBuddy& buddySmartController() { return navigationSmart; }
 const buddy::StateManager& buddyModel() { return navigationModel; }
 bool buddyConnected() { return navigationConnected; }
@@ -23,6 +26,9 @@ void buddyDrawNotification(buddy::SmartNotificationKind kind) {
   buddyNoticeKind = kind;
   ++buddyNoticeDraws;
 }
+bool buddyMultiVisible() { return navigationMultiVisible; }
+bool buddyExpandedActive() { return navigationExpandedActive; }
+void buddyCloseExpanded() { ++expandedClosed; }
 
 namespace {
 bool weatherActive;
@@ -245,5 +251,31 @@ int main() {
   assert(navigationSmart.mode() == buddy::SmartMode::BuddyOnly);
   assert(navigationSmart.displayedApp() == buddy::SmartApp::Buddy);
   assert(buddyDraws == beforeBuddyOnly + 1);
+
+  // In the adaptive multi-Buddy view, the header centre closes an expanded
+  // session without cycling the mode and the legacy global banner is suppressed.
+  navigationExpandedActive = true;
+  navigationMultiVisible = true;
+  const buddy::SmartMode modeBeforeBack = navigationSmart.mode();
+  const int buddyDrawsBeforeBack = buddyDraws;
+  fakeMs += 10;
+  tap(BuddyModeButton.x + 5, 15);
+  assert(expandedClosed == 1);
+  assert(buddyDraws == buddyDrawsBeforeBack + 1);
+  assert(navigationSmart.mode() == modeBeforeBack);
+  navigationExpandedActive = false;
+
+  navigationModel.setState(buddy::BuddyState::PermissionRequired, fakeMs);
+  navigationModel.mutableMetrics().pendingPermissions = 1;
+  navigationModel.mutableMetrics().activeSessions = 1;
+  const int noticesBeforeMulti = buddyNoticeDraws;
+  fakeMs += 10;
+  sample(false);
+  assert(!navigationSmart.notificationVisible());
+  assert(buddyNoticeDraws == noticesBeforeMulti);
+  navigationModel.setState(buddy::BuddyState::Idle, fakeMs);
+  navigationModel.mutableMetrics().pendingPermissions = 0;
+  navigationModel.mutableMetrics().activeSessions = 0;
+  navigationMultiVisible = false;
   puts("OK: NiceMCU navigation, held touches, diagnostics, Clock & Weather and notification priority");
 }

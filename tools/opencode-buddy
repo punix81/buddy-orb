@@ -1,0 +1,3 @@
+#!/bin/sh
+# One private OpenCode server per terminal. The plugin socket closes on exit.
+exec opencode --standalone "$@"

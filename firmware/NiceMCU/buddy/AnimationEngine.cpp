@@ -6,7 +6,6 @@
 namespace buddy {
 namespace {
 
-constexpr uint32_t kBlinkPeriodMs = 4200;
 constexpr uint32_t kBlinkWindowMs = 240;
 constexpr uint32_t kActivityStepMs = 360;
 
@@ -38,7 +37,11 @@ void AnimationEngine::tick(uint32_t now, BuddyState state, bool quiet) {
     stateChangedPending_ = true;
   }
   frame_.age = now - entered_;
-  const uint32_t blink = (frame_.elapsedMs + 620) % kBlinkPeriodMs;
+  // One blink in each 4.5 s window, jittered by up to 2.5 s.
+  // Derive jitter from the window so a skipped frame cannot shift the schedule.
+  const uint32_t window = frame_.elapsedMs / 4500;
+  const uint32_t jitter = (window * 2654435761u ^ (window * 42589u >> 3)) % 2501;
+  const uint32_t blink = frame_.elapsedMs % 4500 - (window ? 1200 + jitter : 3580);
   frame_.lid = quiet || blink >= kBlinkWindowMs ? 0 :
       255 * (120 - std::abs(static_cast<int>(blink) - 120)) / 120;
 }

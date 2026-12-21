@@ -15,3 +15,6 @@ const buddy::StateManager& buddyModel();
 bool buddyConnected();
 buddy::SmartBuddy& buddySmartController();
 void buddyDrawNotification(buddy::SmartNotificationKind kind);
+bool buddyMultiVisible();
+bool buddyExpandedActive();
+void buddyCloseExpanded();

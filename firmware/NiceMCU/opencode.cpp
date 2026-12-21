@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <algorithm>
-#include <cmath>
+#include "companion.h"
 #include <cstdio>
 #include <cstring>
 
@@ -11,166 +11,109 @@
 #include "buddy/BridgeLink.h"
 #include "dashboard_draw.h"
 #include "display.h"
+#include "multi_buddy.h"
 #include "navigation.h"
 
 namespace {
 
 using buddy::BuddyState;
+using buddy::MultiAlert;
 buddy::BridgeLink bridgeLink;
 buddy::AnimationEngine animation;
+buddy::MultiBuddyManager multi;
 bool repaint = true;
+bool forceFullRedraw = true;
+
+enum class BuddyViewMode : uint8_t { FullScreen, MultiGrid, Expanded, Waiting };
+BuddyViewMode viewMode = BuddyViewMode::FullScreen;
+uint8_t drawnVisibleCount = 0;
+uint8_t drawnGridAdditional = 0;
+buddy::SmartMode drawnGridMode = buddy::SmartMode::Auto;
 
 struct Expression {
   const char* label;
   uint16_t color;
-  int height, tilt, gazeX, gazeY;
 };
 
-// Poses adapted from OpenCode Buddy's BuddyFace for the landscape visor.
 constexpr Expression expressions[] = {
-  {"Hors ligne", GRIS, 7, 0, 0, 0},
-  {"Disponible", CYAN, 42, 0, 0, 1},
-  {"Reflexion", BLEU_ETH, 50, -3, -5, -4},
-  {"Redaction", CYAN, 36, -2, 4, 0},
-  {"En action", CYAN, 27, 0, 1, 2},
-  {"Autorisation requise", AMBRE, 57, 0, 0, -2},
-  {"Reponse attendue", PINK, 43, -9, 4, -3},
-  {"Termine", VERT, 20, 0, 0, 0},
-  {"Erreur", ROUGE, 35, 4, -2, 4},
-  {"Compactage", BLEU_ETH, 22, 0, 0, 0},
-  {"Nouvel essai", AMBRE, 33, 3, 6, -1},
-  {"Interrompu", PINK, 21, 0, 0, 0}
+  {"Hors ligne", GRIS},
+  {"Disponible", CYAN},
+  {"Reflexion", BLEU_ETH},
+  {"Redaction", CYAN},
+  {"En action", CYAN},
+  {"Autorisation requise", AMBRE},
+  {"Reponse attendue", PINK},
+  {"Termine", VERT},
+  {"Erreur", ROUGE},
+  {"Compactage", BLEU_ETH},
+  {"Nouvel essai", AMBRE},
+  {"Interrompu", PINK}
 };
 static_assert(sizeof(expressions) / sizeof(Expression) == unsigned(BuddyState::Count));
 
-// Four indexed colors, 4 224 bytes. Only the animated area crosses SPI each frame.
-class Visor : public Adafruit_GFX {
- public:
-  static constexpr int Width = 176, Height = 96;
-  enum Ink { Surface, Dark, Accent, Shine };
-  Visor() : Adafruit_GFX(Width, Height) {}
-
-  void drawPixel(int16_t x, int16_t y, uint16_t ink) override {
-    if (x < 0 || y < 0 || x >= Width || y >= Height) return;
-    auto& pixel = pixels[y][x / 4];
-    const int shift = (x % 4) * 2;
-    pixel = (pixel & ~(3 << shift)) | (ink << shift);
-  }
-
-  void render(BuddyState state, const buddy::MotionFrame& frame) {
-    memset(pixels, 0, sizeof(pixels));
-    const auto& pose = expressions[unsigned(state)];
-    const auto& previous = expressions[unsigned(frame.previous)];
-    // Cubic ease-out on the pose transition, computed from the monotonic age.
-    const int progress = frame.quiet ? 256 : int(std::min<uint32_t>(frame.age, 240) * 256 / 240);
-    const int eased = progress * progress * (768 - 2 * progress) / 65536;
-    const int drift = frame.quiet ? 0 : int(3 * sinf((frame.elapsedMs % 4800) * 0.001309f));
-    const bool busy = state == BuddyState::Thinking || state == BuddyState::Working;
-    const int step = frame.quiet ? 1 : frame.activityStep;
-    const int glance = busy ? (step - 1) * 5 : 0;
-    const int height = previous.height + (pose.height - previous.height) * eased / 256;
-    const int h = std::max(6, height - (height - 6) * frame.lid / 255);
-    const int tilt = previous.tilt + (pose.tilt - previous.tilt) * eased / 256;
-    for (int side : {-1, 1}) {
-      const int x = 88 + side * 40;
-      const int y = 40 + side * tilt + drift / 2;
-      const int top = y - h / 2;
-      fillRoundRect(x - 31, top, 62, h, std::min(21, h / 2), Accent);
-      if (state == BuddyState::Success) {
-        fillCircle(x, y + 24, 26, Surface);
-      } else if (h >= 12) {
-        const int ph = std::min(32, h - 8);
-        const int py = std::clamp(y + pose.gazeY - ph / 2, top + 3, top + h - ph - 2);
-        const int px = x + pose.gazeX + drift + glance;
-        fillRoundRect(px - 14, py, 28, ph, std::min(12, ph / 2), Dark);
-        if (ph >= 10) {
-          fillRoundRect(px - 9, py + 3, 9, 5, 2, Shine);
-          fillCircle(px + 7, py + ph - 4, 2, Accent);
-        }
-        if (state == BuddyState::Working || state == BuddyState::Error) {
-          const int slope = state == BuddyState::Error ? side : -side;
-          fillTriangle(x - 31, top, x + 31, top, x + slope * 31, top + 10, Surface);
-        }
-      }
-    }
-
-    // Mouth and activity indicators keep each protocol state readable by shape,
-    // not colour alone, and derive from monotonic time so snapshots never
-    // restart a long task's animation. Quiet mode pins this phase to zero.
-    const uint32_t motionMs = frame.quiet ? 0 : frame.elapsedMs;
-    if (state == BuddyState::Thinking) {
-      for (int i = 0; i < 3; ++i) {
-        fillCircle(76 + 12 * i, 81, i == step ? 4 : 2, Accent);
-      }
-    } else if (state == BuddyState::Working || state == BuddyState::Compacting) {
-      const int lit = state == BuddyState::Working ? step : int((motionMs / 350) % 3);
-      for (int i = 0; i < 3; ++i) {
-        fillRoundRect(72 + 12 * i, 79, 8, 4, 2, i == lit ? Shine : Accent);
-      }
-    } else if (state == BuddyState::Generating) {
-      for (int i = 0; i < 7; ++i) {
-        const int wave = 3 + std::abs(int((motionMs / 90 + i * 3) % 14) - 7);
-        fillRoundRect(69 + 6 * i, 81 - wave / 2, 3, wave, 1, i == 3 ? Shine : Accent);
-      }
-    } else if (state == BuddyState::Retrying) {
-      const int lit = int((motionMs / 250) % 3);
-      for (int i = 0; i < 3; ++i) {
-        fillCircle(76 + 12 * i, 81, i == lit ? 3 : 2, i == lit ? Shine : Accent);
-      }
-    } else if (state == BuddyState::PermissionRequired) {
-      fillRoundRect(85, 72, 6, 12, 2, Accent);
-      fillCircle(88, 89, 2, Accent);
-    } else if (state == BuddyState::UserInputRequired) {
-      drawCircle(88, 74, 5, Accent);
-      fillRect(87, 78, 2, 5, Accent);
-      fillCircle(88, 87, 2, Accent);
-    } else if (state == BuddyState::Idle || state == BuddyState::Success ||
-               state == BuddyState::Error) {
-      const int bend = state == BuddyState::Error ? -5 : 5;
-      drawLine(75, 80, 88, 80 + bend, Accent);
-      drawLine(88, 80 + bend, 101, 80, Accent);
-    } else if (state == BuddyState::Interrupted) {
-      fillRoundRect(81, 74, 4, 12, 1, Accent);
-      fillRoundRect(91, 74, 4, 12, 1, Accent);
-    } else if (state == BuddyState::Offline) {
-      drawFastHLine(78, 81, 20, Accent);
-    }
-    if (state == BuddyState::Success && !frame.quiet && frame.age < 1700) {
-      const int y = 68 - int(frame.age / 220);
-      drawFastHLine(34, y, 5, Shine);
-      drawFastVLine(36, y - 2, 5, Shine);
-      drawFastHLine(138, y + 4, 4, Shine);
-      drawFastVLine(140, y + 2, 4, Shine);
-    }
-
-    const uint16_t palette[] = {CARTE, FOND, pose.color, BLANC};
-    uint16_t line[Width];
-    tft.startWrite();
-    tft.setAddrWindow(72, 52, Width, Height);
-    for (const auto& row : pixels) {
-      for (int x = 0; x < Width; ++x) line[x] = palette[(row[x / 4] >> (2 * (x % 4))) & 3];
-      tft.writePixels(line, Width);
-    }
-    tft.endWrite();
-  }
-
- private:
-  uint8_t pixels[Height][Width / 4]{};
-};
-
-Visor visor;
-
-void headerButton(const Rect& r, const char* text) {
-  tft.drawRect(r.x + 3, 5, r.w - 6, 26, FILET);
-  texteAjuste(text, r.x + 4, 8, r.w - 8, 20, CYAN, FOND, TextSize::Default, TextAlign::Center);
+const char* stateLabel(BuddyState state) {
+  return expressions[unsigned(state)].label;
 }
 
-void drawModeBadge() {
-  tft.drawRect(BuddyModeButton.x + 3, 5, BuddyModeButton.w - 6, 26, FILET);
-  char label[24];
-  snprintf(label, sizeof(label), "BUDDY // %s",
-           buddy::smartModeLabel(buddySmartController().mode()));
+const char* compactStateLabel(BuddyState state) {
+  switch (state) {
+    case BuddyState::PermissionRequired: return "Accord ?";
+    case BuddyState::Retrying: return "Reprise";
+    case BuddyState::Compacting: return "Condense";
+    case BuddyState::UserInputRequired: return "Reponse";
+    default: return stateLabel(state);
+  }
+}
+
+void formatModeBadge(char* out, size_t capacity, uint8_t additional) {
+  const buddy::SmartMode mode = buddySmartController().mode();
+  const char* label = buddy::smartModeLabel(mode);
+  if (mode == buddy::SmartMode::BuddyOnly) label = "ONLY";
+  if (additional > 0) {
+    snprintf(out, capacity, "BUDDY/%s +%u", label, static_cast<unsigned>(additional));
+  } else {
+    snprintf(out, capacity, "BUDDY // %s", label);
+  }
+}
+
+uint16_t alertColor(MultiAlert alert, uint16_t normal) {
+  switch (alert) {
+    case MultiAlert::Intervention: return AMBRE;
+    case MultiAlert::Error: return ROUGE;
+    case MultiAlert::Success: return VERT;
+    case MultiAlert::None: break;
+  }
+  return normal;
+}
+
+uint16_t slotAccent(const buddy::MultiBuddyView& view) {
+  return buddy::Companion::accent(view.colorIndex);
+}
+
+buddy::Companion face;
+uint32_t transitionStart;
+int transitionId = -1;
+
+int rebound(uint8_t id) {
+  const uint32_t age = millis() - transitionStart;
+  if (transitionId != id || age >= 320 || bridgeLink.quiet()) return 0;
+  return age < 120 ? int(age)/40 : (320-int(age))/66;
+}
+
+void headerButton(const Rect& r, const char* text) {
+  tft.fillRoundRect(r.x + 3, 5, r.w - 6, 26, 10, CARTE);
+  texteAjuste(text, r.x + 7, 8, r.w - 14, 20, CYAN, CARTE, TextSize::Default, TextAlign::Center);
+}
+
+void drawModeBadge(uint8_t additional = 0) {
+  char label[28];
+  formatModeBadge(label, sizeof(label), additional);
   texteAjuste(label, BuddyModeButton.x + 6, 8, BuddyModeButton.w - 12, 20,
+              CYAN, FOND, TextSize::Small, TextAlign::Center);
+}
+
+void drawBackBadge() {
+  texteAjuste("< RETOUR GRILLE", BuddyModeButton.x + 6, 8, BuddyModeButton.w - 12, 20,
               CYAN, FOND, TextSize::Small, TextAlign::Center);
 }
 
@@ -223,6 +166,385 @@ const char* notificationSubtitle(buddy::SmartNotificationKind kind) {
   return "";
 }
 
+void beginFullScreen() {
+  tft.fillScreen(FOND);
+  headerButton(AppsButton, "APPS");
+  headerButton(DiagButton, "DIAG >");
+  drawModeBadge();
+  tft.drawFastHLine(12, 35, 296, FILET);
+  drawMetricsStatic();
+  repaint = true;
+}
+
+void updateFullScreen(uint32_t now, const buddy::StateManager& model, bool connected) {
+  const auto state = connected ? model.state() : BuddyState::Offline;
+  animation.tick(now, state, bridgeLink.quiet());
+  const bool changed = animation.takeStateChanged();
+  const bool due = animation.due(now, animation.intervalMs(state));
+
+  buddy::SmartMetricsText metrics;
+  buddy::formatSmartMetrics(model.metrics(), model.sessions(), metrics);
+  char status[48];
+  formatStatus(model, connected, status, sizeof(status));
+  char modeLine[28];
+  formatModeBadge(modeLine, sizeof(modeLine), 0);
+
+  static char lastStatus[48]{};
+  static char lastDuration[12]{};
+  static char lastTokens[12]{};
+  static char lastSessions[8]{};
+  static char lastTools[12]{};
+  static char lastMode[28]{};
+  const bool statusChanged = strcmp(status, lastStatus) != 0;
+  const bool durationChanged = strcmp(metrics.duration, lastDuration) != 0;
+  const bool tokensChanged = strcmp(metrics.tokens, lastTokens) != 0;
+  const bool sessionsChanged = strcmp(metrics.sessions, lastSessions) != 0;
+  const bool toolsChanged = strcmp(metrics.tools, lastTools) != 0;
+  const bool modeChanged = strcmp(modeLine, lastMode) != 0;
+  if (!repaint && !changed && !due && !statusChanged && !durationChanged &&
+      !tokensChanged && !sessionsChanged && !toolsChanged && !modeChanged) {
+    return;
+  }
+
+  const auto& pose = expressions[unsigned(state)];
+  if (repaint || changed || due) {
+    face.render(multi.info(0).colorIndex, state, animation.frame(), 46, 36, 228, 123);
+    animation.markPushed(now);
+  }
+  if (repaint || changed) {
+    texteAjuste(pose.label, 12, 160, 296, 22, pose.color, FOND,
+                TextSize::Medium, TextAlign::Center);
+  }
+  if (repaint || modeChanged) {
+    drawModeBadge();
+    strlcpy(lastMode, modeLine, sizeof(lastMode));
+  }
+  if (repaint || durationChanged) {
+    metricValue(metrics.duration, 12, 66);
+    strlcpy(lastDuration, metrics.duration, sizeof(lastDuration));
+  }
+  if (repaint || tokensChanged) {
+    metricValue(metrics.tokens, 86, 72);
+    strlcpy(lastTokens, metrics.tokens, sizeof(lastTokens));
+  }
+  if (repaint || sessionsChanged) {
+    metricValue(metrics.sessions, 168, 50);
+    strlcpy(lastSessions, metrics.sessions, sizeof(lastSessions));
+  }
+  if (repaint || toolsChanged) {
+    metricValue(metrics.tools, 230, 76);
+    strlcpy(lastTools, metrics.tools, sizeof(lastTools));
+  }
+  if (repaint || statusChanged) {
+    drawStatus(status);
+    strlcpy(lastStatus, status, sizeof(lastStatus));
+  }
+  repaint = false;
+}
+
+struct GridCellCache {
+  bool valid = false;
+  char alias[4]{};
+  char model[buddy::kSessionModelMax + 1]{};
+  BuddyState state = BuddyState::Offline;
+  MultiAlert alert = MultiAlert::None;
+  bool focus = false;
+  bool inputKnown = false;
+  bool outputKnown = false;
+  uint32_t input = 0;
+  uint32_t output = 0;
+  uint8_t colorIndex = 0;
+  uint32_t image = 0;
+};
+
+GridCellCache gridCache[buddy::kMultiBuddyMax];
+
+void invalidateGridCache() {
+  for (auto& cache : gridCache) cache = {};
+}
+
+void beginMultiGrid() {
+  tft.fillScreen(FOND);
+  headerButton(AppsButton, "APPS");
+  headerButton(DiagButton, "DIAG >");
+  drawModeBadge(multi.additionalSessions());
+  tft.drawFastHLine(12, 35, 296, FILET);
+  invalidateGridCache();
+  drawnGridAdditional = multi.additionalSessions();
+  drawnGridMode = buddySmartController().mode();
+}
+
+void drawFocusDiamond(int16_t cx, int16_t cy) {
+  tft.fillTriangle(cx, cy - 4, cx - 4, cy, cx + 4, cy, BLANC);
+  tft.fillTriangle(cx, cy + 4, cx - 4, cy, cx + 4, cy, BLANC);
+}
+
+void drawGridTokens(const buddy::MultiBuddyView& view, const buddy::MultiCellRect& cell) {
+  char input[12], output[12], tokens[40];
+  buddy::formatSmartCount(view.input, view.inputKnown, input, sizeof(input));
+  buddy::formatSmartCount(view.output, view.outputKnown, output, sizeof(output));
+  snprintf(tokens, sizeof(tokens), "IN %s   OUT %s", input, output);
+  texteAjuste(tokens, cell.x + 8, cell.y + 181, cell.w - 16, 16,
+              GRIS, FOND, TextSize::Default, TextAlign::Center);
+}
+
+void drawGridFaceOnly(uint8_t index, const buddy::MultiBuddyView& view,
+                      const buddy::MultiCellRect& cell, uint8_t count) {
+  // Both neighbours share a brief glance window, keeping their own clocks.
+  int look = 0;
+  const auto& frame = multi.frame(index);
+  if (!frame.quiet && view.state == BuddyState::Idle && (index^1) < count) {
+    const uint32_t phase = millis()%11900;
+    if (phase >= 8500 && phase < 9800) look = index%2 ? -2 : 2;
+  }
+  const bool dual = count == 2;
+  face.render(view.colorIndex, view.state, frame, cell.x + (dual ? 0 : 8),
+              cell.y + (dual ? 26 : 0), dual ? 160 : 144, dual ? 112 : 83,
+              look, rebound(view.colorIndex), &gridCache[index].image);
+}
+
+void drawGridCellFull(uint8_t index, const buddy::MultiBuddyView& view,
+                      const buddy::MultiCellRect& cell, uint8_t count) {
+  const uint16_t accent = slotAccent(view);
+  const uint16_t color = alertColor(view.alert, BLANC);
+  const bool dual = count == 2;
+  const int y = cell.y + (dual ? 5 : 83);
+  drawGridFaceOnly(index, view, cell, count);
+  tft.fillRect(cell.x, y, 14, 19, FOND);
+  if (view.focus) drawFocusDiamond(cell.x + 8, y + 9);
+  texteAjuste(view.alias, cell.x + 15, y, 38, 19, accent, FOND, TextSize::Small);
+  if (dual) {
+    static const char* const names[] = {"BYTE", "NOVA", "SPARK", "MINT"};
+    texteAjuste(names[view.colorIndex], cell.x + 56, y, 96, 19, accent, FOND,
+                TextSize::Small, TextAlign::Center);
+    texteAjuste(view.model[0] ? view.model : "--", cell.x + 8, cell.y + 164, 144, 16,
+                GRIS, FOND, TextSize::Default, TextAlign::Center);
+    drawGridTokens(view, cell);
+  }
+  texteAjuste(compactStateLabel(view.state), cell.x + (dual ? 5 : 55),
+              dual ? cell.y + 140 : y, dual ? 150 : 104, 19, color, FOND,
+              TextSize::Small, TextAlign::Center);
+}
+
+bool gridCellChanged(const GridCellCache& cache, const buddy::MultiBuddyView& view) {
+  return !cache.valid || strcmp(cache.alias, view.alias) != 0 ||
+         strcmp(cache.model, view.model) != 0 || cache.state != view.state ||
+         cache.alert != view.alert || cache.focus != view.focus ||
+         cache.colorIndex != view.colorIndex;
+}
+
+bool gridTokensChanged(const GridCellCache& cache, const buddy::MultiBuddyView& view) {
+  return cache.valid &&
+         (cache.inputKnown != view.inputKnown || cache.outputKnown != view.outputKnown ||
+          cache.input != view.input || cache.output != view.output);
+}
+
+void storeGridCache(GridCellCache& cache, const buddy::MultiBuddyView& view) {
+  cache.valid = true;
+  strlcpy(cache.alias, view.alias, sizeof(cache.alias));
+  strlcpy(cache.model, view.model, sizeof(cache.model));
+  cache.state = view.state;
+  cache.alert = view.alert;
+  cache.focus = view.focus;
+  cache.inputKnown = view.inputKnown;
+  cache.outputKnown = view.outputKnown;
+  cache.input = view.input;
+  cache.output = view.output;
+  cache.colorIndex = view.colorIndex;
+}
+
+void updateMultiGrid(uint32_t now) {
+  const uint8_t visibleCount = multi.count();
+  if (visibleCount < 2) return;
+  const buddy::SmartMode mode = buddySmartController().mode();
+  if (multi.additionalSessions() != drawnGridAdditional || mode != drawnGridMode) {
+    drawModeBadge(multi.additionalSessions());
+    drawnGridAdditional = multi.additionalSessions();
+    drawnGridMode = buddySmartController().mode();
+  }
+  for (uint8_t i = 0; i < visibleCount; ++i) {
+    const buddy::MultiBuddyView& view = multi.info(i);
+    const buddy::MultiCellRect cell = buddy::multiCellRect(visibleCount, i);
+    const bool stateChanged = multi.takeStateChanged(i);
+    const bool due = multi.due(i, now);
+    GridCellCache& cache = gridCache[i];
+    if (gridCellChanged(cache, view)) {
+      drawGridCellFull(i, view, cell, visibleCount);
+      multi.markPushed(i, now);
+      storeGridCache(cache, view);
+    } else {
+      if (visibleCount == 2 && gridTokensChanged(cache, view)) {
+        drawGridTokens(view, cell);
+        cache.inputKnown = view.inputKnown;
+        cache.outputKnown = view.outputKnown;
+        cache.input = view.input;
+        cache.output = view.output;
+      }
+      if (stateChanged || due) {
+        drawGridFaceOnly(i, view, cell, visibleCount);
+        multi.markPushed(i, now);
+      }
+    }
+  }
+}
+
+struct ExpandedCache {
+  bool valid = false;
+  char alias[4]{};
+  char model[buddy::kSessionModelMax + 1]{};
+  BuddyState state = BuddyState::Offline;
+  MultiAlert alert = MultiAlert::None;
+  bool inputKnown = false;
+  bool outputKnown = false;
+  uint32_t input = 0;
+  uint32_t output = 0;
+  uint8_t colorIndex = 0;
+  bool boardKnown = false;
+  uint8_t tracked = 0;
+  uint8_t active = 0;
+  uint8_t clients = 0;
+  char status[48]{};
+};
+
+ExpandedCache expandedCache;
+
+void drawExpandedTokens(const buddy::MultiBuddyView& view) {
+  char input[12], output[12], tokens[48];
+  buddy::formatSmartCount(view.input, view.inputKnown, input, sizeof(input));
+  buddy::formatSmartCount(view.output, view.outputKnown, output, sizeof(output));
+  snprintf(tokens, sizeof(tokens), "TOKENS  IN %s   OUT %s", input, output);
+  texteAjuste(tokens, 12, 196, 296, 14, BLANC, FOND, TextSize::Small, TextAlign::Center);
+}
+
+void drawExpandedGlobal() {
+  char global[56];
+  if (multi.boardKnown()) {
+    snprintf(global, sizeof(global), "GLOBAL ACT %u  SUIVIES %u  CLIENTS %u",
+             static_cast<unsigned>(multi.activeSessions()),
+             static_cast<unsigned>(multi.trackedTotal()),
+             static_cast<unsigned>(multi.clients()));
+  } else {
+    snprintf(global, sizeof(global), "GLOBAL --");
+  }
+  texteAjuste(global, 12, 211, 296, 13, GRIS, FOND, TextSize::Default, TextAlign::Center);
+}
+
+void drawExpandedFull(const buddy::MultiBuddyView& view, const buddy::MotionFrame& frame,
+                      const char* status) {
+  const uint16_t accent = slotAccent(view);
+  const uint16_t border = alertColor(view.alert, accent);
+  tft.fillScreen(FOND);
+  headerButton(AppsButton, "APPS");
+  headerButton(DiagButton, "DIAG >");
+  drawBackBadge();
+  tft.drawFastHLine(12, 35, 296, FILET);
+  texteAjuste(view.alias, 12, 158, 52, 14, accent, FOND, TextSize::Small);
+  texteAjuste(view.model[0] != '\0' ? view.model : "--", 68, 159, 240, 13,
+              GRIS, FOND, TextSize::Default);
+  texteAjuste(stateLabel(view.state), 12, 172, 296, 23, border, FOND,
+              TextSize::Medium, TextAlign::Center);
+  drawExpandedTokens(view);
+  drawExpandedGlobal();
+  texteAjuste(status, 12, 226, 296, 13, GRIS, FOND, TextSize::Default, TextAlign::Center);
+  face.render(view.colorIndex, view.state, frame, 48, 36, 224, 121, 0, rebound(view.colorIndex));
+}
+
+void updateExpanded(uint32_t now, const buddy::StateManager& model, bool connected) {
+  const int8_t index = multi.selectedIndex();
+  if (index < 0) return;
+  const buddy::MultiBuddyView& view = multi.info(static_cast<uint8_t>(index));
+  const buddy::MotionFrame* frame = multi.selectedFrame();
+  if (frame == nullptr) return;
+  const bool changed = multi.takeStateChanged(static_cast<uint8_t>(index));
+  const bool due = multi.due(static_cast<uint8_t>(index), now);
+  char status[48];
+  formatStatus(model, connected, status, sizeof(status));
+
+  const bool identityChanged =
+      !expandedCache.valid || strcmp(expandedCache.alias, view.alias) != 0 ||
+      expandedCache.colorIndex != view.colorIndex;
+  if (identityChanged) {
+    drawExpandedFull(view, *frame, status);
+    multi.markPushed(static_cast<uint8_t>(index), now);
+    expandedCache.valid = true;
+    strlcpy(expandedCache.alias, view.alias, sizeof(expandedCache.alias));
+    strlcpy(expandedCache.model, view.model, sizeof(expandedCache.model));
+    expandedCache.state = view.state;
+    expandedCache.alert = view.alert;
+    expandedCache.inputKnown = view.inputKnown;
+    expandedCache.outputKnown = view.outputKnown;
+    expandedCache.input = view.input;
+    expandedCache.output = view.output;
+    expandedCache.colorIndex = view.colorIndex;
+    expandedCache.boardKnown = multi.boardKnown();
+    expandedCache.tracked = multi.trackedTotal();
+    expandedCache.active = multi.activeSessions();
+    expandedCache.clients = multi.clients();
+    strlcpy(expandedCache.status, status, sizeof(expandedCache.status));
+    return;
+  }
+
+  const uint16_t accent = slotAccent(view);
+  const uint16_t border = alertColor(view.alert, accent);
+  if (strcmp(expandedCache.model, view.model) != 0) {
+    texteAjuste(view.model[0] != '\0' ? view.model : "--", 68, 159, 240, 13,
+                GRIS, FOND, TextSize::Default);
+    strlcpy(expandedCache.model, view.model, sizeof(expandedCache.model));
+  }
+  if (expandedCache.state != view.state || expandedCache.alert != view.alert) {
+    texteAjuste(stateLabel(view.state), 12, 172, 296, 23, border, FOND,
+                TextSize::Medium, TextAlign::Center);
+    expandedCache.state = view.state;
+    expandedCache.alert = view.alert;
+  }
+  if (expandedCache.inputKnown != view.inputKnown ||
+      expandedCache.outputKnown != view.outputKnown ||
+      expandedCache.input != view.input || expandedCache.output != view.output) {
+    drawExpandedTokens(view);
+    expandedCache.inputKnown = view.inputKnown;
+    expandedCache.outputKnown = view.outputKnown;
+    expandedCache.input = view.input;
+    expandedCache.output = view.output;
+  }
+  if (expandedCache.boardKnown != multi.boardKnown() ||
+      expandedCache.tracked != multi.trackedTotal() ||
+      expandedCache.active != multi.activeSessions() ||
+      expandedCache.clients != multi.clients()) {
+    drawExpandedGlobal();
+    expandedCache.boardKnown = multi.boardKnown();
+    expandedCache.tracked = multi.trackedTotal();
+    expandedCache.active = multi.activeSessions();
+    expandedCache.clients = multi.clients();
+  }
+  if (strcmp(expandedCache.status, status) != 0) {
+    texteAjuste(status, 12, 226, 296, 13, GRIS, FOND, TextSize::Default, TextAlign::Center);
+    strlcpy(expandedCache.status, status, sizeof(expandedCache.status));
+  }
+  if (changed || due) {
+    face.render(view.colorIndex, view.state, *frame, 48, 36, 224, 121, 0, rebound(view.colorIndex));
+    multi.markPushed(static_cast<uint8_t>(index), now);
+  }
+}
+
+void drawWaiting() {
+  tft.fillScreen(FOND);
+  headerButton(AppsButton, "APPS");
+  headerButton(DiagButton, "DIAG >");
+  tft.drawFastHLine(12, 35, 296, FILET);
+  for (int i = -1; i <= 1; ++i)
+    tft.fillCircle(160 + i * 16, 99, 4, i ? BLEU_ETH : CYAN);
+  texteAjuste("En attente", 12, 117, 296, 30, BLANC, FOND,
+              TextSize::Medium, TextAlign::Center);
+  texteAjuste("Ouvrez une session OpenCode", 12, 154, 296, 24, CYAN, FOND,
+              TextSize::Small, TextAlign::Center);
+}
+
+BuddyViewMode desiredView() {
+  if (multi.boardKnown() && !multi.count()) return BuddyViewMode::Waiting;
+  if (multi.count() < 2) return BuddyViewMode::FullScreen;
+  return multi.hasSelection() ? BuddyViewMode::Expanded : BuddyViewMode::MultiGrid;
+}
+
 }  // namespace
 
 void buddySerialBegin() {
@@ -257,87 +579,86 @@ buddy::SmartBuddy& buddySmartController() {
   return controller;
 }
 
+bool buddyMultiVisible() {
+  const buddy::SessionBoard& board = bridgeLink.state().sessions();
+  if (!board.known) return false;
+  uint8_t connected = 0;
+  for (uint8_t i = 0; i < board.count && i < buddy::kMultiBuddyMax; ++i) {
+    if (!board.rows[i].disconnected) ++connected;
+  }
+  return connected >= 2;
+}
+
+bool buddyExpandedActive() {
+  return viewMode == BuddyViewMode::Expanded && multi.hasSelection();
+}
+
+void buddyCloseExpanded() {
+  if (multi.hasSelection()) {
+    transitionStart = millis();
+    transitionId = multi.selectedInfo()->colorIndex;
+  }
+  multi.clearSelection();
+}
+
 void buddyBegin(bool) {
-  tft.fillScreen(FOND);
-  headerButton(AppsButton, "APPS");
-  headerButton(DiagButton, "DIAG >");
-  drawModeBadge();
-  tft.drawFastHLine(12, 35, 296, FILET);
-  tft.fillRoundRect(47, 44, 226, 112, 24, CARTE);
-  tft.drawRoundRect(47, 44, 226, 112, 24, FILET);
-  drawMetricsStatic();
-  repaint = true;
+  forceFullRedraw = true;
   buddyUpdate(nullptr);
 }
 
-void buddyUpdate(const TouchPoint*) {
+void buddyUpdate(const TouchPoint* tap) {
   const uint32_t now = millis();
   const auto& model = bridgeLink.state();
   const bool connected = bridgeLink.connected();
-  const auto state = connected ? model.state() : BuddyState::Offline;
-  animation.tick(now, state, bridgeLink.quiet());
-  const bool changed = animation.takeStateChanged();
-  const bool due = animation.due(now, animation.intervalMs(state));
+  const bool quiet = bridgeLink.quiet();
+  multi.update(now, model, connected, quiet, bridgeLink.handshakeEpoch());
 
-  buddy::SmartMetricsText metrics;
-  buddy::formatSmartMetrics(model.metrics(), model.sessions(), metrics);
-  char status[48];
-  formatStatus(model, connected, status, sizeof(status));
-  char modeLine[24];
-  snprintf(modeLine, sizeof(modeLine), "BUDDY // %s",
-           buddy::smartModeLabel(buddySmartController().mode()));
-
-  static char lastStatus[48]{};
-  static char lastDuration[12]{};
-  static char lastTokens[12]{};
-  static char lastSessions[8]{};
-  static char lastTools[12]{};
-  static char lastMode[24]{};
-  const bool statusChanged = strcmp(status, lastStatus) != 0;
-  const bool durationChanged = strcmp(metrics.duration, lastDuration) != 0;
-  const bool tokensChanged = strcmp(metrics.tokens, lastTokens) != 0;
-  const bool sessionsChanged = strcmp(metrics.sessions, lastSessions) != 0;
-  const bool toolsChanged = strcmp(metrics.tools, lastTools) != 0;
-  const bool modeChanged = strcmp(modeLine, lastMode) != 0;
-  if (!repaint && !changed && !due && !statusChanged && !durationChanged &&
-      !tokensChanged && !sessionsChanged && !toolsChanged && !modeChanged) {
-    return;
+  if (tap != nullptr && multi.count() >= 2 && !multi.hasSelection()) {
+    const uint8_t count = multi.count();
+    for (uint8_t i = 0; i < count; ++i) {
+      const buddy::MultiCellRect cell = buddy::multiCellRect(count, i);
+      if (cell.contains(tap->x, tap->y)) {
+        if (multi.select(multi.info(i).alias)) {
+          transitionId = multi.info(i).colorIndex;
+          transitionStart = now;
+          forceFullRedraw = true;
+        }
+        break;
+      }
+    }
   }
 
-  const auto& pose = expressions[unsigned(state)];
-  if (repaint || changed || due) {
-    visor.render(state, animation.frame());
-    animation.markPushed(now);
+  const BuddyViewMode desired = desiredView();
+  const bool layoutChanged = forceFullRedraw || desired != viewMode ||
+                             (desired == BuddyViewMode::MultiGrid &&
+                              multi.count() != drawnVisibleCount);
+  if (layoutChanged) {
+    viewMode = desired;
+    drawnVisibleCount = multi.count();
+    forceFullRedraw = false;
+    switch (viewMode) {
+      case BuddyViewMode::Waiting:
+        drawWaiting();
+        drawModeBadge();
+        drawnGridMode = buddySmartController().mode();
+        break;
+      case BuddyViewMode::FullScreen: beginFullScreen(); break;
+      case BuddyViewMode::MultiGrid: beginMultiGrid(); break;
+      case BuddyViewMode::Expanded: expandedCache.valid = false; break;
+    }
   }
-  if (repaint || changed) {
-    texteAjuste(pose.label, 12, 160, 296, 22, pose.color, FOND,
-                TextSize::Medium, TextAlign::Center);
+
+  switch (viewMode) {
+    case BuddyViewMode::Waiting:
+      if (drawnGridMode != buddySmartController().mode()) {
+        drawModeBadge();
+        drawnGridMode = buddySmartController().mode();
+      }
+      break;
+    case BuddyViewMode::FullScreen: updateFullScreen(now, model, connected); break;
+    case BuddyViewMode::MultiGrid: updateMultiGrid(now); break;
+    case BuddyViewMode::Expanded: updateExpanded(now, model, connected); break;
   }
-  if (repaint || modeChanged) {
-    drawModeBadge();
-    strlcpy(lastMode, modeLine, sizeof(lastMode));
-  }
-  if (repaint || durationChanged) {
-    metricValue(metrics.duration, 12, 66);
-    strlcpy(lastDuration, metrics.duration, sizeof(lastDuration));
-  }
-  if (repaint || tokensChanged) {
-    metricValue(metrics.tokens, 86, 72);
-    strlcpy(lastTokens, metrics.tokens, sizeof(lastTokens));
-  }
-  if (repaint || sessionsChanged) {
-    metricValue(metrics.sessions, 168, 50);
-    strlcpy(lastSessions, metrics.sessions, sizeof(lastSessions));
-  }
-  if (repaint || toolsChanged) {
-    metricValue(metrics.tools, 230, 76);
-    strlcpy(lastTools, metrics.tools, sizeof(lastTools));
-  }
-  if (repaint || statusChanged) {
-    drawStatus(status);
-    strlcpy(lastStatus, status, sizeof(lastStatus));
-  }
-  repaint = false;
 }
 
 void buddyDrawNotification(buddy::SmartNotificationKind kind) {

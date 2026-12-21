@@ -419,7 +419,7 @@ Tailles mesurées lors de la compilation de référence (sans téléversement) :
 | Environnement | RAM | Flash |
 |---|---:|---:|
 | `lolin_s2_mini` | 87 244 octets / 327 680 (26,6 %) | 991 146 octets / 1 310 720 (75,6 %) |
-| `nicemcu-32s-dev` | 69 220 octets / 327 680 (21,1 %) | 1 135 801 octets / 1 310 720 (86,7 %) |
+| `nicemcu-32s-dev` | 69 996 octets / 327 680 (21,4 %) | 1 143 373 octets / 1 310 720 (87,2 %) |
 
 `platformio.ini` fixe les versions du support ESP32 et des bibliothèques utilisées. La première compilation télécharge ces dépendances. Les fichiers de compilation restent dans `.pio/`, ignoré par Git. Remplacez `/dev/ttyACM0` ou `/dev/ttyUSB0` par le port détecté (par exemple `COM9` sous Windows). Aucun mot de passe Wi-Fi n’est compilé dans le firmware et aucun téléversement n’est lancé automatiquement par le build.
 
@@ -476,7 +476,7 @@ npm run live -- --port /dev/ttyUSB0
 
 La production réserve le port à NDJSON v1 à 115200 bauds. Chaque trame comporte au maximum 2048 octets, saut de ligne compris. Le firmware annonce sa présence toutes les trois secondes en attente de connexion. Le profil [diagnostic mémoire](docs/phase-1-2.md) réserve ce port aux traces et suspend le bridge. L’ouverture du port peut redémarrer la carte.
 
-Le dossier [buddy](firmware/NiceMCU/buddy) reprend le parseur, le modèle d’état et le moteur d’animation de la révision `c4322eb` sous [licence MIT](firmware/NiceMCU/buddy/LICENSE). Les poses de BuddyFace sont adaptées à l’écran paysage avec quatre couleurs indexées et un tampon de 4 224 octets.
+Le dossier [buddy](firmware/NiceMCU/buddy) reprend le parseur, le modèle d’état et le moteur d’animation de la révision `c4322eb` sous [licence MIT](firmware/NiceMCU/buddy/LICENSE). Le rendu NiceMCU utilise un tampon partagé de 4 200 octets et 16 couleurs indexées par personnage.
 
 ### Smart Buddy : modes, métriques et notifications
 
@@ -487,6 +487,30 @@ Le compagnon contextuel ajoute trois modes, mémorisés dans la NVS (`opencode/a
 - **BUDDY ONLY** : Buddy reste affiché au repos et pendant les activités ; une sélection manuelle reste respectée jusqu’à l’activité suivante.
 
 Le mode se change avec l’en-tête `BUDDY // …` de l’écran Buddy ou le bouton `MODE …` du sélecteur `Applications`. Les notifications couvrent l’autorisation requise, la réponse attendue, l’erreur et la fin de tâche ; leur fermeture est purement locale et n’approuve ni ne répond à rien dans OpenCode. L’écran Buddy affiche le visage animé, l’état, la durée de la tâche (`elapsedSeconds`), les tokens consommés, les sessions actives, les outils utilisés et l’état de la liaison USB. Les valeurs non reçues restent `--`.
+
+### Multi-Buddy · Phase 3.5
+
+![BYTE, NOVA, SPARK et MINT sur NiceMCU, sessions fictives](docs/multi-buddy/demo.gif)
+
+**BYTE** porte un casque cyan, **NOVA** des lunettes lavande, **SPARK** des oreilles corail et **MINT** une antenne menthe. Les alias S01 à S04 gardent ces identités. Les autres conservent leur attribution pendant la connexion.
+
+La fenêtre du bridge affiche jusqu’à quatre sessions connectées. Le bandeau de 36 px conserve APPS, le mode et DIAG. Il indique aussi les sessions supplémentaires avec `+N`.
+
+- Seul, le compagnon garde les métriques globales, les notifications et les modes AUTO, MANUAL et BUDDY ONLY.
+- À deux, chaque colonne affiche le nom, l’alias, le modèle et les tokens en entrée et en sortie.
+- À trois ou quatre, chaque cellule de 160 × 102 px privilégie le visage, l’alias et l’état. Le troisième compagnon est centré si la rangée reste libre.
+
+Touchez un compagnon pour retrouver son modèle et ses tokens. La ligne GLOBAL indique les sessions actives, les sessions suivies et le nombre de clients. Le bouton central ramène à la grille. La sélection disparaît si la session se détache ou quitte la fenêtre. Elle ne change jamais le focus du bridge et ne valide aucune autorisation.
+
+#### Fermer le Buddy en quittant OpenCode
+
+Avec le plugin Buddy installé et le bridge lancé, exécutez `opencode --standalone` depuis le dossier de travail dans chaque terminal. Le lanceur [tools/opencode-buddy](tools/opencode-buddy) fournit la même commande et transmet les arguments à OpenCode. Cette option donne à chaque terminal son propre serveur. Avec le service partagé par défaut, quitter l’interface peut laisser le plugin connecté.
+
+Utilisez `/exit` ou quittez avec `Ctrl+C` en suivant la confirmation du terminal. Une simple interruption de tâche conserve le Buddy. Quand le plugin se déconnecte, le bridge détache ses sessions. Une notification de fin peut rester jusqu’à son expiration. Les sessions des autres clients restent affichées, y compris celles au repos. Le plugin peut restaurer les conversations récentes du même dossier au prochain lancement.
+
+Après la dernière fermeture, AUTO revient à l’application précédente si le basculement vers Buddy était automatique. Si vous avez choisi Buddy manuellement ou en mode BUDDY ONLY, [l’écran d’attente](docs/multi-buddy/preview-waiting.png) remplace le dernier visage. Les conversations restent dans l’historique OpenCode.
+
+[Galerie, choix graphiques et simulateur local](docs/multi-buddy/README.md)
 
 ## Clock & Weather sur NiceMCU
 
@@ -650,7 +674,7 @@ python3 tests/run.py --arduinojson /chemin/vers/ArduinoJson
 
 Les tests de configuration couvrent les types invalides, la compatibilité des clés historiques, les doublons et les durées bornées. Ceux du lecteur GIF et du bouton couvrent les erreurs de décodage, la dernière image et les rebonds. Les tests du cadran couvrent aussi les changements d’heure en Suisse, les décalages fractionnaires, les fuseaux de l’hémisphère sud, le fonctionnement sans écran météo et l’expiration du décalage de secours.
 
-Les douze suites utilisent `g++`, Python et ArduinoJson **7.4.3**. La suite crypto NiceMCU couvre aussi la performance du portefeuille, les franchissements et les préférences sur une NVS simulée. La suite `nicemcu_smart_buddy` couvre les modes AUTO/MANUAL/BUDDY ONLY, le retour automatique, les changements manuels, les sessions concurrentes, les notifications, les déconnexions USB, la persistance NVS et le débordement de `millis()`. Une fois la bibliothèque disponible, elles s’exécutent localement. Pour la validation complète, compiler les deux environnements et essayer le firmware sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
+Les treize suites utilisent `g++`, Python et ArduinoJson **7.4.3**. La suite crypto NiceMCU couvre aussi la performance du portefeuille, les franchissements et les préférences sur une NVS simulée. La suite `nicemcu_smart_buddy` couvre les modes AUTO/MANUAL/BUDDY ONLY, le retour automatique, les changements manuels, les sessions concurrentes, les notifications, les déconnexions USB, la persistance NVS et le débordement de `millis()`. La suite `nicemcu_multi_buddy` couvre les dispositions 0 à 4 sessions, les sessions détachées, le remplacement d’une session, le focus, les alertes indépendantes, la sélection agrandie, les handshakes et la compatibilité des modes. Une fois la bibliothèque disponible, elles s’exécutent localement. Pour la validation complète, compiler les deux environnements et essayer le firmware sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
 
 ## Licence
 
