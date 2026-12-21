@@ -15,6 +15,8 @@ constexpr uint32_t kActivityStepMs = 360;
 void AnimationEngine::begin(uint32_t now) {
   entered_ = start_ = now;
   lastPush_ = now - kFrameIntervalActiveMs;
+  current_ = BuddyState::Offline;
+  stateChangedPending_ = false;
   frame_ = MotionFrame{};
 }
 

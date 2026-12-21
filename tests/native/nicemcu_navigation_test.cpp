@@ -5,8 +5,24 @@
 #include "../../firmware/NiceMCU/diagnostic.h"
 #include "../../firmware/NiceMCU/network_service.h"
 #include "../../firmware/NiceMCU/opencode.h"
+#include <Arduino.h>
+#include <Preferences.h>
 #include <cassert>
 #include <cstdio>
+
+uint32_t fakeMs = 1000;
+static buddy::SmartBuddy navigationSmart;
+static buddy::StateManager navigationModel;
+static bool navigationConnected = false;
+static int buddyNoticeDraws = 0;
+static buddy::SmartNotificationKind buddyNoticeKind = buddy::SmartNotificationKind::None;
+buddy::SmartBuddy& buddySmartController() { return navigationSmart; }
+const buddy::StateManager& buddyModel() { return navigationModel; }
+bool buddyConnected() { return navigationConnected; }
+void buddyDrawNotification(buddy::SmartNotificationKind kind) {
+  buddyNoticeKind = kind;
+  ++buddyNoticeDraws;
+}
 
 namespace {
 bool weatherActive;
@@ -55,6 +71,7 @@ void drawPriceAlert(const PriceAlert&) { ++alertDraws; }
 bool touchPriceAlert(int16_t, int16_t y) { return y == 190; }
 
 int main() {
+  Preferences::nvs.clear();
   navigationBegin(true, false);
   assert(!networkStarted);
   tap(100, 225);
@@ -137,5 +154,96 @@ int main() {
   assert(weather.hasTimeZone(start + FUSEAU_OFFSET_MAX_MS + 1));
   assert(weather.fresh(start + METEO_MAX_AGE_MS));
   assert(!weather.fresh(start + METEO_MAX_AGE_MS + 1));
+
+  // Smart Buddy navigation integration: AUTO switch/restore, Weather return,
+  // MANUAL discreet notification with tactile local close, and mode restore.
+  Preferences::nvs.clear();
+  navigationModel.begin(0);
+  navigationModel.setState(buddy::BuddyState::Idle, 0);
+  navigationModel.mutableMetrics().sessionsKnown = true;
+  navigationModel.mutableMetrics().activeSessions = 0;
+  navigationConnected = true;
+  fakeMs = 1000;
+  navigationBegin(true, true);
+  assert(navigationSmart.mode() == buddy::SmartMode::Auto);
+  const int baseDashboard = dashboardDraws;
+  const int baseBuddy = buddyDraws;
+  const int baseWeather = weatherDraws;
+
+  navigationModel.setState(buddy::BuddyState::Working, 1200);
+  navigationModel.mutableMetrics().activeSessions = 1;
+  fakeMs = 1300;
+  sample(false);
+  assert(buddyDraws == baseBuddy + 1);
+  assert(navigationSmart.displayedApp() == buddy::SmartApp::Buddy);
+
+  navigationModel.setState(buddy::BuddyState::Idle, 2000);
+  navigationModel.mutableMetrics().activeSessions = 0;
+  fakeMs = 2000;
+  sample(false);
+  fakeMs = 11999;
+  sample(false);
+  assert(dashboardDraws == baseDashboard);
+  fakeMs = 12000;
+  sample(false);
+  assert(dashboardDraws == baseDashboard + 1);
+  assert(navigationSmart.displayedApp() == buddy::SmartApp::Crypto);
+
+  // Weather -> Buddy -> Weather.
+  tap(20, 15);   // APPS
+  tap(100, 200); // Clock & Weather
+  assert(weatherActive && weatherDraws == baseWeather + 1);
+  navigationModel.setState(buddy::BuddyState::Working, 13000);
+  navigationModel.mutableMetrics().activeSessions = 1;
+  fakeMs = 13100;
+  sample(false);
+  assert(!weatherActive && buddyDraws == baseBuddy + 2);
+  navigationModel.setState(buddy::BuddyState::Idle, 14000);
+  navigationModel.mutableMetrics().activeSessions = 0;
+  fakeMs = 14000;
+  sample(false);
+  fakeMs = 24000;
+  sample(false);
+  assert(weatherActive && weatherDraws == baseWeather + 2);
+
+  // Switch to MANUAL from the Applications header, select Crypto, then verify
+  // a permission notification is shown without switching app and closes
+  // locally on touch.
+  tap(20, 15);  // APPS
+  tap(200, 15); // MODE AUTO -> MANUEL
+  assert(navigationSmart.mode() == buddy::SmartMode::Manual);
+  assert(Preferences::nvs.at("opencode/appMode") == 1);
+  tap(100, 70); // Crypto Dashboard row
+  assert(!weatherActive && dashboardDraws == baseDashboard + 2);
+  const int beforeNoticeDashboard = dashboardDraws;
+
+  navigationModel.setState(buddy::BuddyState::PermissionRequired, 25000);
+  navigationModel.mutableMetrics().pendingPermissions = 1;
+  navigationModel.mutableMetrics().activeSessions = 1;
+  fakeMs = 25100;
+  sample(false);
+  assert(buddyNoticeDraws == 1 && buddyNoticeKind == buddy::SmartNotificationKind::Permission);
+  assert(dashboardDraws == beforeNoticeDashboard);
+  fakeMs = 25200;
+  sample(false); // repeated snapshot: no second notification
+  assert(buddyNoticeDraws == 1);
+  tap(BuddyNoticeClose.x + 2, BuddyNoticeClose.y + 2);
+  assert(dashboardDraws == beforeNoticeDashboard + 1);
+  navigationModel.setState(buddy::BuddyState::Idle, 26000);
+  navigationModel.mutableMetrics().pendingPermissions = 0;
+  navigationModel.mutableMetrics().activeSessions = 0;
+  fakeMs = 26100;
+  sample(false);
+  assert(buddyNoticeDraws == 1);
+
+  // Reboot restores MANUAL, then BUDDY ONLY forces Buddy on boot.
+  navigationBegin(true, true);
+  assert(navigationSmart.mode() == buddy::SmartMode::Manual);
+  Preferences::nvs["opencode/appMode"] = 2;
+  const int beforeBuddyOnly = buddyDraws;
+  navigationBegin(true, true);
+  assert(navigationSmart.mode() == buddy::SmartMode::BuddyOnly);
+  assert(navigationSmart.displayedApp() == buddy::SmartApp::Buddy);
+  assert(buddyDraws == beforeBuddyOnly + 1);
   puts("OK: NiceMCU navigation, held touches, diagnostics, Clock & Weather and notification priority");
 }

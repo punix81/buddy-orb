@@ -45,6 +45,10 @@ void StateManager::begin(uint32_t now) {
   bridge_ = BridgeState::Unknown;
   opencode_ = OpenCodeState::Unknown;
   sessions_ = SessionBoard();
+  metrics_ = BuddyMetrics{};
+  versions_ = Versions{};
+  mock_ = false;
+  configMock_ = false;
   copySanitized(model_, sizeof(model_), "--");
   copySanitized(agent_, sizeof(agent_), "--");
   copySanitized(diagnostic_, sizeof(diagnostic_), "--");

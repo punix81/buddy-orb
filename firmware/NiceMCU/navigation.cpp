@@ -1,5 +1,7 @@
 #include "navigation.h"
 
+#include <Arduino.h>
+
 #include "crypto_controls.h"
 #include "crypto_preferences.h"
 #include "dashboard.h"
@@ -7,6 +9,7 @@
 #include "network_service.h"
 #include "opencode.h"
 #include "clock_weather.h"
+#include "smart_preferences.h"
 
 namespace {
 
@@ -24,7 +27,24 @@ bool waitForRelease = false;
 bool touchReady = false;
 bool held = false;
 bool notifying = false;
+bool noticeOnScreen = false;
+buddy::SmartNotificationKind noticeKind = buddy::SmartNotificationKind::None;
 CryptoAlertHandler alertHandler = nullptr;
+
+const AppView* viewFor(buddy::SmartApp app) {
+  switch (app) {
+    case buddy::SmartApp::Buddy: return &OpenCode;
+    case buddy::SmartApp::ClockWeather: return &ClockWeather;
+    case buddy::SmartApp::Crypto:
+    default: return &CryptoView;
+  }
+}
+
+buddy::SmartApp appForView(const AppView* view) {
+  if (view == &OpenCode) return buddy::SmartApp::Buddy;
+  if (view == &ClockWeather) return buddy::SmartApp::ClockWeather;
+  return buddy::SmartApp::Crypto;
+}
 
 void show(Screen screen, bool resetHome = false) {
   active = screen;
@@ -40,6 +60,23 @@ void show(Screen screen, bool resetHome = false) {
       diagnosticBegin(touchReady);
       break;
   }
+}
+
+void cycleMode(uint32_t now) {
+  buddy::SmartBuddy& smart = buddySmartController();
+  const buddy::SmartMode next = buddy::nextSmartMode(smart.mode());
+  smart.setMode(next, now);
+  saveSmartMode(next);
+  if (active == Screen::Applications) {
+    drawApplications();
+    return;
+  }
+  if (active != Screen::App || current->modal()) return;
+  const buddy::SmartAction action = smart.update(now, buddyModel(), buddyConnected(), !notifying);
+  if (action.switchApp) current = viewFor(action.app);
+  noticeOnScreen = false;
+  noticeKind = buddy::SmartNotificationKind::None;
+  show(Screen::App, false);
 }
 
 }  // namespace
@@ -58,11 +95,25 @@ void navigationBegin(bool touchOk, bool bootDashboard) {
   touchReady = touchOk;
   held = false;
   notifying = false;
-  current = &CryptoView;
+  noticeOnScreen = false;
+  noticeKind = buddy::SmartNotificationKind::None;
+  const buddy::SmartMode mode = loadSmartMode();
+  const buddy::SmartApp initial = mode == buddy::SmartMode::BuddyOnly
+      ? buddy::SmartApp::Buddy : buddy::SmartApp::Crypto;
+  buddy::SmartBuddy& smart = buddySmartController();
+  smart.begin(millis(), mode, initial);
+  current = viewFor(smart.displayedApp());
   show(bootDashboard ? Screen::App : Screen::Diagnostic, true);
 }
 
 void navigationUpdate(const TouchPoint& point) {
+  const uint32_t now = millis();
+  buddy::SmartBuddy& smart = buddySmartController();
+  const bool modal = active == Screen::App && current->modal();
+  const bool smartUi = active == Screen::App && !notifying && !modal;
+  const buddy::SmartAction smartAction =
+      smart.update(now, buddyModel(), buddyConnected(), smartUi);
+
   if (networkFailed()) startNetworkService();
   const bool tap = point.readOk && point.pressed && !held;
   if (point.readOk) held = point.pressed;
@@ -82,7 +133,9 @@ void navigationUpdate(const TouchPoint& point) {
       waitForRelease = false;
     }
     if (diagnosticUpdate(point)) {
-      current = &CryptoView;
+      const buddy::SmartApp target = smart.desiredApp();
+      current = viewFor(target);
+      smart.setDisplayedApp(target);
       show(Screen::App, true);
     }
     return;
@@ -91,6 +144,44 @@ void navigationUpdate(const TouchPoint& point) {
   if (active == Screen::App && current->modal()) {
     current->update(tap ? &point : nullptr);
     return;
+  }
+
+  if (active == Screen::App) {
+    bool switched = false;
+    if (smartAction.switchApp) {
+      const AppView* target = viewFor(smartAction.app);
+      if (current != target) {
+        current = target;
+        show(Screen::App, false);
+      }
+      noticeOnScreen = false;
+      noticeKind = buddy::SmartNotificationKind::None;
+      switched = true;
+    }
+    if (noticeOnScreen && !smart.notificationVisible()) {
+      noticeOnScreen = false;
+      noticeKind = buddy::SmartNotificationKind::None;
+      show(Screen::App, false);
+      return;
+    }
+    if (smart.notificationVisible()) {
+      const buddy::SmartNotificationKind kind = smart.notificationKind();
+      if (!noticeOnScreen || noticeKind != kind || switched) {
+        buddyDrawNotification(kind);
+        noticeOnScreen = true;
+        noticeKind = kind;
+      }
+      if (tap && BuddyNoticeClose.contient(point.x, point.y)) {
+        if (smart.dismissNotification()) {
+          noticeOnScreen = false;
+          noticeKind = buddy::SmartNotificationKind::None;
+          show(Screen::App, false);
+        }
+        return;
+      }
+      return;
+    }
+    if (switched) return;
   }
 
   PriceAlert alert;
@@ -108,8 +199,13 @@ void navigationUpdate(const TouchPoint& point) {
       show(Screen::App);
       return;
     }
+    if (AppsModeButton.contient(point.x, point.y)) {
+      cycleMode(now);
+      return;
+    }
     for (const auto& app : Applications) {
       if (app.view && app.bounds.contient(point.x, point.y)) {
+        smart.onManualAppSelected(appForView(app.view), now);
         current = app.view;
         show(Screen::App);
         return;
@@ -118,7 +214,9 @@ void navigationUpdate(const TouchPoint& point) {
     return;
   }
 
-  if (tap && DiagButton.contient(point.x, point.y)) {
+  if (tap && current == &OpenCode && BuddyModeButton.contient(point.x, point.y)) {
+    cycleMode(now);
+  } else if (tap && DiagButton.contient(point.x, point.y)) {
     show(Screen::Diagnostic);
   } else if (tap && current->home() && AppsButton.contient(point.x, point.y)) {
     show(Screen::Applications);

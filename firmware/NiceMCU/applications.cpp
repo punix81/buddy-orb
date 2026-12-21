@@ -1,13 +1,24 @@
 #include "navigation.h"
 
+#include <cstdio>
+
 #include "dashboard_draw.h"
 #include "display.h"
+#include "opencode.h"
 
 void drawApplications() {
   tft.fillScreen(FOND);
   tft.drawRect(3, 5, AppsButton.w - 6, 26, FILET);
   texteAjuste("< Retour", 5, 8, 54, 20, CYAN, FOND, TextSize::Default, TextAlign::Center);
-  texteAjuste("Applications", 78, 4, 230, 28, BLANC, FOND, TextSize::Medium);
+  texteAjuste("Applications", 68, 8, 88, 20, BLANC, FOND, TextSize::Default);
+  char modeLabel[28];
+  snprintf(modeLabel, sizeof(modeLabel), "MODE %s",
+           buddy::smartModeLabel(buddySmartController().mode()));
+  tft.drawRect(AppsModeButton.x, AppsModeButton.y,
+               AppsModeButton.w, AppsModeButton.h, FILET);
+  texteAjuste(modeLabel, AppsModeButton.x + 2, AppsModeButton.y + 2,
+              AppsModeButton.w - 4, AppsModeButton.h - 4,
+              CYAN, FOND, TextSize::Default, TextAlign::Center);
   tft.drawFastHLine(12, 36, 296, FILET);
   for (const auto& app : Applications) {
     const Rect& r = app.bounds;
