@@ -29,7 +29,7 @@ def run_tests(path=None, suites=None):
     suites = suites or ('config_input', 'crypto', 'clock', 'clock_service', 'gif_service',
                         'nicemcu_status', 'nicemcu_candles', 'nicemcu_crypto',
                         'nicemcu_navigation', 'nicemcu_weather', 'nicemcu_buddy',
-                        'nicemcu_smart_buddy')
+                        'nicemcu_smart_buddy', 'nicemcu_multi_buddy')
     nicemcu = ROOT / 'firmware/NiceMCU'
     with tempfile.TemporaryDirectory(prefix='buddy-orb-tests-') as directory:
         for suite in suites:
@@ -49,6 +49,12 @@ def run_tests(path=None, suites=None):
                            nicemcu / 'smart_preferences.cpp',
                            nicemcu / 'buddy/StateManager.cpp',
                            nicemcu / 'buddy/ProtocolParser.cpp']
+            if suite == 'nicemcu_multi_buddy':
+                sources = [sources[0], nicemcu / 'multi_buddy.cpp',
+                           nicemcu / 'smart_buddy.cpp',
+                           nicemcu / 'buddy/StateManager.cpp',
+                           nicemcu / 'buddy/AnimationEngine.cpp',
+                           nicemcu / 'buddy/ProtocolParser.cpp']
             if suite == 'clock_service':
                 sources.append(FIRMWARE / 'clock.cpp')
             if suite == 'gif_service':
@@ -59,7 +65,7 @@ def run_tests(path=None, suites=None):
             if suite == 'nicemcu_weather':
                 sources.append(nicemcu / 'clock_weather.cpp')
             if suite in ('nicemcu_crypto', 'nicemcu_weather', 'nicemcu_navigation',
-                         'nicemcu_smart_buddy'):
+                         'nicemcu_smart_buddy', 'nicemcu_multi_buddy'):
                 extra_includes = ['-I', str(nicemcu), '-I', str(ROOT / 'tests/native/nicemcu_stubs')]
             subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                             '-I', str(include), '-I', str(FIRMWARE), '-I', str(ROOT / 'tests/native'),

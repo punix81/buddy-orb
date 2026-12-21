@@ -419,7 +419,7 @@ Tailles mesurées lors de la compilation de référence (sans téléversement) :
 | Environnement | RAM | Flash |
 |---|---:|---:|
 | `lolin_s2_mini` | 87 244 octets / 327 680 (26,6 %) | 991 146 octets / 1 310 720 (75,6 %) |
-| `nicemcu-32s-dev` | 69 220 octets / 327 680 (21,1 %) | 1 135 801 octets / 1 310 720 (86,7 %) |
+| `nicemcu-32s-dev` | 69 996 octets / 327 680 (21,4 %) | 1 143 373 octets / 1 310 720 (87,2 %) |
 
 `platformio.ini` fixe les versions du support ESP32 et des bibliothèques utilisées. La première compilation télécharge ces dépendances. Les fichiers de compilation restent dans `.pio/`, ignoré par Git. Remplacez `/dev/ttyACM0` ou `/dev/ttyUSB0` par le port détecté (par exemple `COM9` sous Windows). Aucun mot de passe Wi-Fi n’est compilé dans le firmware et aucun téléversement n’est lancé automatiquement par le build.
 
@@ -487,6 +487,18 @@ Le compagnon contextuel ajoute trois modes, mémorisés dans la NVS (`opencode/a
 - **BUDDY ONLY** : Buddy reste affiché au repos et pendant les activités ; une sélection manuelle reste respectée jusqu’à l’activité suivante.
 
 Le mode se change avec l’en-tête `BUDDY // …` de l’écran Buddy ou le bouton `MODE …` du sélecteur `Applications`. Les notifications couvrent l’autorisation requise, la réponse attendue, l’erreur et la fin de tâche ; leur fermeture est purement locale et n’approuve ni ne répond à rien dans OpenCode. L’écran Buddy affiche le visage animé, l’état, la durée de la tâche (`elapsedSeconds`), les tokens consommés, les sessions actives, les outils utilisés et l’état de la liaison USB. Les valeurs non reçues restent `--`.
+
+### Multi-Buddy adaptatif (Phase 3.4)
+
+Le compagnon s’adapte au nombre de sessions connectées de la fenêtre `sessions` du bridge (quatre lignes maximum, session détachée exclue) :
+
+- **0 ou 1 session** : interface Buddy plein écran existante conservée, y compris les modes AUTO/MANUAL/BUDDY ONLY et les notifications globales.
+- **2 sessions** : deux colonnes de 160 px ; chaque Buddy dispose d’un visage agrandi (154 × 84), de son alias, de son modèle, de son état et des tokens input/output disponibles.
+- **3 sessions** : deux cellules en haut et une cellule centrée en bas, de tailles identiques.
+- **4 sessions** : grille 2×2 de cellules 160 × 102 ; un bandeau de navigation commun de 36 px (`APPS`, mode, `DIAG`) reste visible, d’où la hauteur adaptée par rapport aux 120 px de référence.
+- **Plus de 4 sessions** : seules les quatre lignes transmises sont affichées ; l’en-tête indique `+N` lorsque `total > count`. La fenêtre glissante du bridge ne permet pas d’identifier les sessions hors fenêtre : limitation documentée.
+
+Chaque session possède son propre contexte d’animation indexé par l’alias stable (états et transitions indépendants, clignements décalés, identité conservée lors des changements de disposition et de focus, contextes reconstruits après un nouveau handshake). La palette d’identité est `S01` cyan, `S02` violet, `S03` turquoise, `S04` bleu électrique ; orange, rouge et vert restent réservés aux alertes (`permission_required`/`user_input_required`, erreur, réussite temporaire avec déduplication par session et événement). Un appui sur une cellule ouvre la vue individuelle (alias, modèle, état, tokens input/output, ligne `GLOBAL` explicitement limitée aux compteurs globaux actifs/suivies/clients) ; le bouton central `< RETOUR GRILLE` revient à la grille, et la sélection est abandonnée si la session disparaît ou devient détachée. La sélection locale ne modifie jamais le focus du bridge. Un seul tampon de visage de 4 224 octets est réutilisé pour les quatre cellules, avec redessin partiel des visages et des zones modifiées.
 
 ## Clock & Weather sur NiceMCU
 
@@ -650,7 +662,7 @@ python3 tests/run.py --arduinojson /chemin/vers/ArduinoJson
 
 Les tests de configuration couvrent les types invalides, la compatibilité des clés historiques, les doublons et les durées bornées. Ceux du lecteur GIF et du bouton couvrent les erreurs de décodage, la dernière image et les rebonds. Les tests du cadran couvrent aussi les changements d’heure en Suisse, les décalages fractionnaires, les fuseaux de l’hémisphère sud, le fonctionnement sans écran météo et l’expiration du décalage de secours.
 
-Les douze suites utilisent `g++`, Python et ArduinoJson **7.4.3**. La suite crypto NiceMCU couvre aussi la performance du portefeuille, les franchissements et les préférences sur une NVS simulée. La suite `nicemcu_smart_buddy` couvre les modes AUTO/MANUAL/BUDDY ONLY, le retour automatique, les changements manuels, les sessions concurrentes, les notifications, les déconnexions USB, la persistance NVS et le débordement de `millis()`. Une fois la bibliothèque disponible, elles s’exécutent localement. Pour la validation complète, compiler les deux environnements et essayer le firmware sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
+Les treize suites utilisent `g++`, Python et ArduinoJson **7.4.3**. La suite crypto NiceMCU couvre aussi la performance du portefeuille, les franchissements et les préférences sur une NVS simulée. La suite `nicemcu_smart_buddy` couvre les modes AUTO/MANUAL/BUDDY ONLY, le retour automatique, les changements manuels, les sessions concurrentes, les notifications, les déconnexions USB, la persistance NVS et le débordement de `millis()`. La suite `nicemcu_multi_buddy` couvre les dispositions 0 à 4 sessions, les sessions détachées, le remplacement d’une session, le focus, les alertes indépendantes, la sélection agrandie, les handshakes et la compatibilité des modes. Une fois la bibliothèque disponible, elles s’exécutent localement. Pour la validation complète, compiler les deux environnements et essayer le firmware sur le montage réel. Voir les [notes de validation](docs/refactoring.md).
 
 ## Licence
 

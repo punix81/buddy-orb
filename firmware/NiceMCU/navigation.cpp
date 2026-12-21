@@ -113,6 +113,12 @@ void navigationUpdate(const TouchPoint& point) {
   const bool smartUi = active == Screen::App && !notifying && !modal;
   const buddy::SmartAction smartAction =
       smart.update(now, buddyModel(), buddyConnected(), smartUi);
+  // In the adaptive multi-Buddy view, per-session borders carry independent
+  // notifications; do not cover the grid with the legacy global banner.
+  if (active == Screen::App && current == &OpenCode && buddyMultiVisible() &&
+      smart.notificationVisible()) {
+    smart.dismissNotification();
+  }
 
   if (networkFailed()) startNetworkService();
   const bool tap = point.readOk && point.pressed && !held;
@@ -215,7 +221,12 @@ void navigationUpdate(const TouchPoint& point) {
   }
 
   if (tap && current == &OpenCode && BuddyModeButton.contient(point.x, point.y)) {
-    cycleMode(now);
+    if (buddyExpandedActive()) {
+      buddyCloseExpanded();
+      show(Screen::App, false);
+    } else {
+      cycleMode(now);
+    }
   } else if (tap && DiagButton.contient(point.x, point.y)) {
     show(Screen::Diagnostic);
   } else if (tap && current->home() && AppsButton.contient(point.x, point.y)) {

@@ -210,6 +210,7 @@ void ProtocolParser::begin(uint32_t bootCount, const char* firmwareVersion) {
   lastRxMs_ = 0;
   boot_ = bootCount;
   framingResyncs_ = 0;
+  handshakeEpoch_ = 0;
   snprintf(firmware_, sizeof(firmware_), "%s", firmwareVersion != nullptr ? firmwareVersion : "0.0.0");
 
   ackPending_ = false;
@@ -403,6 +404,7 @@ ParseCode ProtocolParser::handleLine(const char* line, size_t length, uint32_t n
     state.setVersions(versions);
     state.setLink(state.usb(), BridgeState::Ready, state.opencode());
     ready_ = true;
+    ++handshakeEpoch_;
   } else if (strcmp(type, "config") == 0) {
     static const char* const allowed[] = {"language", "quietMode", "autoReturnSeconds", "gestures",
                                           "source"};

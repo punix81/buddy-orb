@@ -11,6 +11,7 @@ class BridgeLink {
   const StateManager& state() const { return state_; }
   bool connected() const { return parser_.linkReady(); }
   bool quiet() const { return quiet_; }
+  uint32_t handshakeEpoch() const { return parser_.handshakeEpoch(); }
 
   template<class Port>
   void poll(Port& port, uint32_t now) {
