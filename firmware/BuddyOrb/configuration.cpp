@@ -21,8 +21,8 @@ bool chargerConfiguration() {
     Serial.printf("Configuration : %s.\n", configErreur);
     return false;
   }
-  Serial.printf("%s : %s, %.6f/%.6f ; GIF=%u, meteo=%lu s, heure=%lu s ; %u crypto(s).\n",
-                PROJECT_NAME, config.lieu, config.latitude, config.longitude,
+  Serial.printf("%s : GIF=%u, meteo=%lu s, heure=%lu s ; %u crypto(s).\n",
+                PROJECT_NAME,
                 config.bouclesParGif, (unsigned long)(config.dureeMeteoMs / 1000),
                 (unsigned long)(config.dureeHeureMs / 1000), nombreCryptos);
   // Les identifiants et mots de passe WiFi ne sont jamais journalises.

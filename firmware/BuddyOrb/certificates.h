@@ -1,6 +1,6 @@
 #pragma once
 
-// Racines ISRG pour CoinGecko ; verification TLS toujours active.
+// Racines ISRG pour CoinGecko et Open-Meteo ; verification TLS toujours active.
 static const char CA_ISRG[] =
   "-----BEGIN CERTIFICATE-----\n"
   "MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw\n"

@@ -26,19 +26,44 @@ def arduinojson_path(path=None):
 
 def run_tests(path=None, suites=None):
     include = arduinojson_path(path)
-    suites = suites or ('config_input', 'crypto', 'clock', 'clock_service', 'gif_service')
+    suites = suites or ('config_input', 'crypto', 'clock', 'clock_service', 'gif_service',
+                        'nicemcu_status', 'nicemcu_candles', 'nicemcu_crypto',
+                        'nicemcu_navigation', 'nicemcu_weather', 'nicemcu_buddy',
+                        'nicemcu_smart_buddy')
+    nicemcu = ROOT / 'firmware/NiceMCU'
     with tempfile.TemporaryDirectory(prefix='buddy-orb-tests-') as directory:
         for suite in suites:
             binary = Path(directory) / suite
             sources = [ROOT / f'tests/native/{suite}_test.cpp', FIRMWARE / 'logic.cpp',
                        FIRMWARE / 'config_logic.cpp', FIRMWARE / 'state.cpp']
+            if suite in ('nicemcu_status', 'nicemcu_candles'):
+                sources = [sources[0]]
+            if suite == 'nicemcu_navigation':
+                sources = [sources[0], nicemcu / 'navigation.cpp',
+                           nicemcu / 'smart_buddy.cpp', nicemcu / 'smart_preferences.cpp',
+                           nicemcu / 'buddy/StateManager.cpp']
+            if suite == 'nicemcu_buddy':
+                sources = [sources[0], *sorted((nicemcu / 'buddy').glob('*.cpp'))]
+            if suite == 'nicemcu_smart_buddy':
+                sources = [sources[0], nicemcu / 'smart_buddy.cpp',
+                           nicemcu / 'smart_preferences.cpp',
+                           nicemcu / 'buddy/StateManager.cpp',
+                           nicemcu / 'buddy/ProtocolParser.cpp']
             if suite == 'clock_service':
                 sources.append(FIRMWARE / 'clock.cpp')
             if suite == 'gif_service':
                 sources.append(FIRMWARE / 'gif_player.cpp')
+            extra_includes = []
+            if suite == 'nicemcu_crypto':
+                sources.extend([nicemcu / 'crypto_dashboard.cpp', nicemcu / 'crypto_preferences.cpp'])
+            if suite == 'nicemcu_weather':
+                sources.append(nicemcu / 'clock_weather.cpp')
+            if suite in ('nicemcu_crypto', 'nicemcu_weather', 'nicemcu_navigation',
+                         'nicemcu_smart_buddy'):
+                extra_includes = ['-I', str(nicemcu), '-I', str(ROOT / 'tests/native/nicemcu_stubs')]
             subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                             '-I', str(include), '-I', str(FIRMWARE), '-I', str(ROOT / 'tests/native'),
-                            *map(str, sources), '-o', str(binary)], check=True)
+                            *extra_includes, *map(str, sources), '-o', str(binary)], check=True)
             subprocess.run([str(binary)], check=True)
 
 

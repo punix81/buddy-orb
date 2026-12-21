@@ -1,8 +1,13 @@
+#include "console_log.h"
 #include <Arduino.h>
 #include <WiFiClientSecure.h>
-#include <HTTPClient.h>
+#include "http_body.h"
 #include "app.h"
+#include "retry.h"
 #include "certificates.h"
+#if defined(BUDDY_TARGET_NICEMCU) && BUDDY_MEMORY_DIAG
+#include "memory_diag.h"
+#endif
 
 bool recupererCryptos() {
   uint32_t debut = millis();
@@ -24,6 +29,9 @@ bool recupererCryptos() {
     return false;
   }
 
+#if defined(BUDDY_TARGET_NICEMCU) && BUDDY_MEMORY_DIAG
+  memoryDiag::Request measure("spot");
+#endif
   WiFiClientSecure client;
   client.setCACert(CA_ISRG);
   HTTPClient http;
@@ -43,27 +51,23 @@ bool recupererCryptos() {
   http.collectHeaders(entetes, 1);
   int codeHTTP = http.GET();
   if (codeHTTP != HTTP_CODE_OK) {
-    Serial.printf("CoinGecko : echec HTTP (%d).\n", codeHTTP);
+    BUDDY_LOG(printf("CoinGecko : echec HTTP (%d).\n", codeHTTP));
     snprintf(cryptoEtat, sizeof(cryptoEtat), "HTTP %d", codeHTTP);
     uint32_t delaiMs = 0;
-    if (codeHTTP == 429) {
-      long secondes = http.header("Retry-After").toInt();
-      // Un Retry-After absent/non numerique impose une pause de 10 minutes.
-      if (secondes <= 0) secondes = CRYPTO_RETRY_DELAY_MS / 1000;
-      if (secondes < 60) secondes = 60;
-      if (secondes > 3600) secondes = 3600;
-      delaiMs = static_cast<uint32_t>(secondes) * 1000;
+    if (codeHTTP == 429 || http.hasHeader("Retry-After")) {
+      delaiMs = retryDelay(http.header("Retry-After").c_str(), time(nullptr));
+      cryptoDerniereTentativeMs = millis();
     }
     http.end();
     signalerEchecCrypto(delaiMs);
     return false;
   }
-  String charge = http.getString();
+  const char* charge = readJsonBody(http);
   http.end();
   JsonDocument doc;
   DeserializationError erreur = deserializeJson(doc, charge);
   if (erreur || !doc.is<JsonObject>()) {
-    Serial.println("CoinGecko : reponse JSON invalide.");
+    BUDDY_LOG(println("CoinGecko : reponse JSON invalide."));
     strlcpy(cryptoEtat, "JSON INVALIDE", sizeof(cryptoEtat));
     signalerEchecCrypto(0);
     return false;
@@ -78,14 +82,14 @@ bool recupererCryptos() {
     attendus++;
     if (!appliquerCoursCrypto(crypto, doc[crypto.id].as<JsonObjectConst>(),
                              maintenant, millis())) {
-      Serial.printf("%s : cours absent, invalide ou trop ancien.\n", crypto.id);
+      BUDDY_LOG(printf("%s : cours absent, invalide ou trop ancien.\n", crypto.id));
       continue;
     }
     recus++;
-    Serial.printf("CoinGecko %s : %.8f CHF / %.8f USD ; source=%lu ; age=%lu s.\n",
+    BUDDY_LOG(printf("CoinGecko %s : %.8f CHF / %.8f USD ; source=%lu ; age=%lu s.\n",
                   crypto.id, crypto.chf, crypto.usd,
                   (unsigned long)crypto.sourceTimestamp,
-                  (unsigned long)ageCoursCrypto(crypto, maintenant));
+                  (unsigned long)ageCoursCrypto(crypto, maintenant)));
   }
   if (recus == 0) {
     strlcpy(cryptoEtat, "COURS INVALIDES", sizeof(cryptoEtat));
@@ -99,6 +103,7 @@ bool recupererCryptos() {
   return true;
 }
 
+#ifndef BUDDY_TARGET_NICEMCU
 bool afficherCryptoTransition(Crypto& crypto, uint32_t dureeMs) {
   if (!config.wifiConfiguree || dureeMs == 0) return false;
   recupererCryptos();
@@ -128,3 +133,4 @@ bool afficherCryptoTransition(Crypto& crypto, uint32_t dureeMs) {
   }
   return false;
 }
+#endif

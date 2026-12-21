@@ -1,0 +1,18 @@
+{
+  "wifi_ssid": "MonReseauWiFi",
+  "wifi_password": "MonMotDePasse",
+  "latitude": 46.9480,
+  "longitude": 7.4474,
+  "lieu": "Berne",
+  "animetedGif": 5,
+  "displayMeteo": 30,
+  "displayHeure": 10,
+  "quantites": {
+    "bitcoin": 0.25,
+    "ethereum": 2.0
+  },
+  "cryptos": [
+    { "id": "bitcoin", "display": 30 },
+    { "id": "ethereum", "display": 30 }
+  ]
+}

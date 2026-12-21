@@ -21,26 +21,6 @@ void afficherErreur(const char* ligne1, const char* ligne2) {
   tft.println(ligne2);
 }
 
-const char* libelleMeteo(int code) {
-  if (code == 0) return "Ciel degage";
-  if (code == 1) return "Plutot degage";
-  if (code == 2) return "Partiellement nuageux";
-  if (code == 3) return "Couvert";
-  if (code == 45 || code == 48) return "Brouillard";
-  if (code >= 51 && code <= 55) return "Bruine";
-  if (code == 56 || code == 57) return "Bruine verglacante";
-  if (code >= 61 && code <= 65) return "Pluie";
-  if (code == 66 || code == 67) return "Pluie verglacante";
-  if (code >= 71 && code <= 75) return "Neige";
-  if (code == 77) return "Grains de neige";
-  if (code >= 80 && code <= 82) return "Averses";
-  if (code == 85 || code == 86) return "Averses de neige";
-  if (code == 95) return "Orage";
-  if (code == 96 || code == 99) return "Orage avec grele";
-
-  return "Conditions inconnues";
-}
-
 void afficherTexteCentre(
   const char* texte,
   int16_t y,
