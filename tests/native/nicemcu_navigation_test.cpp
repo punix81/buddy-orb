@@ -277,5 +277,21 @@ int main() {
   navigationModel.mutableMetrics().pendingPermissions = 0;
   navigationModel.mutableMetrics().activeSessions = 0;
   navigationMultiVisible = false;
+
+  // A completion banner clears itself when the transient SUCCESS state ends,
+  // redrawing the underlying view without any touch.
+  const int noticesBeforeComplete = buddyNoticeDraws;
+  const int buddyBeforeComplete = buddyDraws;
+  navigationModel.setState(buddy::BuddyState::Success, fakeMs + 10);
+  fakeMs += 10;
+  sample(false);
+  assert(buddyNoticeDraws == noticesBeforeComplete + 1);
+  assert(buddyNoticeKind == buddy::SmartNotificationKind::TaskComplete);
+  navigationModel.setState(buddy::BuddyState::Idle, fakeMs + 10);
+  fakeMs += 10;
+  sample(false);
+  assert(!navigationSmart.notificationVisible());
+  assert(buddyDraws == buddyBeforeComplete + 1);
+  assert(buddyNoticeDraws == noticesBeforeComplete + 1);
   puts("OK: NiceMCU navigation, held touches, diagnostics, Clock & Weather and notification priority");
 }

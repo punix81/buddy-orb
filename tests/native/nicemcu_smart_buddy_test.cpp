@@ -317,6 +317,44 @@ void notificationsTest() {
   assert(a.notificationRaised && manual.smart.notificationSerial() == 4);
 }
 
+void taskCompleteNotificationExpiryTest() {
+  Harness h(SmartMode::Manual, SmartApp::Crypto);
+  h.setState(BuddyState::Success);
+  SmartAction a = h.tick(2000);
+  assert(a.notificationRaised && h.smart.notificationVisible());
+  assert(h.smart.notificationKind() == SmartNotificationKind::TaskComplete);
+
+  // The bridge reports SUCCESS only for its terminal TTL. Once the state
+  // leaves SUCCESS the completion banner must release the view by itself.
+  h.setState(BuddyState::Idle);
+  a = h.tick(2100);
+  assert(a.notificationCleared && !h.smart.notificationVisible());
+  assert(h.smart.notificationKind() == SmartNotificationKind::None);
+  a = h.tick(2200);
+  assert(!a.notificationCleared && !a.notificationRaised);
+
+  // A fresh task completion raises a new banner and clears on a new phase too.
+  h.setState(BuddyState::Working);
+  h.tick(2300);
+  h.setState(BuddyState::Success);
+  a = h.tick(2400);
+  assert(a.notificationRaised && h.smart.notificationVisible());
+  h.setState(BuddyState::Thinking);
+  a = h.tick(2500);
+  assert(a.notificationCleared && !h.smart.notificationVisible());
+
+  // Higher-priority prompts keep their existing contract: they stay until the
+  // user closes them, the event is resolved or the sessions disconnect.
+  h.setState(BuddyState::PermissionRequired);
+  a = h.tick(2600);
+  assert(a.notificationRaised && h.smart.notificationVisible());
+  assert(h.smart.notificationKind() == SmartNotificationKind::Permission);
+  h.setState(BuddyState::Idle);
+  a = h.tick(2700);
+  assert(!a.notificationCleared && h.smart.notificationVisible());
+  assert(h.smart.notificationKind() == SmartNotificationKind::Permission);
+}
+
 void disconnectReconnectTest() {
   Harness h(SmartMode::Auto, SmartApp::Crypto);
   h.setState(BuddyState::PermissionRequired);
@@ -544,6 +582,7 @@ int main() {
   multipleSessionsAndFocusTest();
   lastClientExitTest();
   notificationsTest();
+  taskCompleteNotificationExpiryTest();
   disconnectReconnectTest();
   modePersistenceAndBuddyOnlyTest();
   millisWrapTest();

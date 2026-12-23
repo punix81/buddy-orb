@@ -486,7 +486,7 @@ Le compagnon contextuel ajoute trois modes, mémorisés dans la NVS (`opencode/a
 - **MANUAL** : l’utilisateur garde son application ; les événements importants apparaissent dans un bandeau discret avec un bouton tactile `FERMER`.
 - **BUDDY ONLY** : Buddy reste affiché au repos et pendant les activités ; une sélection manuelle reste respectée jusqu’à l’activité suivante.
 
-Le mode se change avec l’en-tête `BUDDY // …` de l’écran Buddy ou le bouton `MODE …` du sélecteur `Applications`. Les notifications couvrent l’autorisation requise, la réponse attendue, l’erreur et la fin de tâche ; leur fermeture est purement locale et n’approuve ni ne répond à rien dans OpenCode. L’écran Buddy affiche le visage animé, l’état, la durée de la tâche (`elapsedSeconds`), les tokens consommés, les sessions actives, les outils utilisés et l’état de la liaison USB. Les valeurs non reçues restent `--`.
+Le mode se change avec l’en-tête `BUDDY // …` de l’écran Buddy ou le bouton `MODE …` du sélecteur `Applications`. Les notifications couvrent l’autorisation requise, la réponse attendue, l’erreur et la fin de tâche ; leur fermeture est purement locale et n’approuve ni ne répond à rien dans OpenCode. Une notification de fin de tâche s’efface automatiquement dès que l’état quitte `Termine`, ce qui libère la vue sous-jacente sans appui. L’écran Buddy affiche le visage animé, l’état, la durée de la tâche (`elapsedSeconds`), les tokens consommés, les sessions actives, les outils utilisés et l’état de la liaison USB. Les valeurs non reçues restent `--`.
 
 ### Multi-Buddy · Phase 3.5
 
@@ -506,7 +506,7 @@ Touchez un compagnon pour retrouver son modèle et ses tokens. La ligne GLOBAL i
 
 Avec le plugin Buddy installé et le bridge lancé, exécutez `opencode --standalone` depuis le dossier de travail dans chaque terminal. Le lanceur [tools/opencode-buddy](tools/opencode-buddy) fournit la même commande et transmet les arguments à OpenCode. Cette option donne à chaque terminal son propre serveur. Avec le service partagé par défaut, quitter l’interface peut laisser le plugin connecté.
 
-Utilisez `/exit` ou quittez avec `Ctrl+C` en suivant la confirmation du terminal. Une simple interruption de tâche conserve le Buddy. Quand le plugin se déconnecte, le bridge détache ses sessions. Une notification de fin peut rester jusqu’à son expiration. Les sessions des autres clients restent affichées, y compris celles au repos. Le plugin peut restaurer les conversations récentes du même dossier au prochain lancement.
+Utilisez `/exit` ou quittez avec `Ctrl+C` en suivant la confirmation du terminal. Une simple interruption de tâche conserve le Buddy. Quand le plugin se déconnecte, le bridge détache ses sessions. Une notification de fin s’efface quand l’état quitte `Termine` ou à sa fermeture tactile. Les sessions des autres clients restent affichées, y compris celles au repos. Le plugin peut restaurer les conversations récentes du même dossier au prochain lancement.
 
 Après la dernière fermeture, AUTO revient à l’application précédente si le basculement vers Buddy était automatique. Si vous avez choisi Buddy manuellement ou en mode BUDDY ONLY, [l’écran d’attente](docs/multi-buddy/preview-waiting.png) remplace le dernier visage. Les conversations restent dans l’historique OpenCode.
 
