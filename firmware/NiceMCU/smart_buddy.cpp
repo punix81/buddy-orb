@@ -316,11 +316,10 @@ SmartAction SmartBuddy::update(uint32_t now, const StateManager& model, bool lin
     if (candidate == SmartNotificationKind::None) {
       lastEventKind_ = SmartNotificationKind::None;
       lastEventFocus_[0] = '\0';
-      // A completion banner belongs to the transient SUCCESS state (and its
-      // bridge TTL). Release the screen once the state leaves SUCCESS so the
+      // The event that raised the banner is gone (prompt answered/resolved,
+      // error or task completion expired). Release the screen so a stale
       // banner cannot keep the underlying view frozen indefinitely.
-      if (notificationVisible_ &&
-          notificationKind_ == SmartNotificationKind::TaskComplete) {
+      if (notificationVisible_) {
         notificationVisible_ = false;
         notificationKind_ = SmartNotificationKind::None;
         action.notificationCleared = true;

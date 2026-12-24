@@ -211,7 +211,9 @@ void lastClientExitTest() {
   board.active = 0;
   h.setSessions(board);
   h.setState(BuddyState::Idle);
-  assert(!h.tick(2100).switchApp && !board.allDetached());
+  const auto resolved = h.tick(2100);
+  assert(!resolved.switchApp && !board.allDetached());
+  assert(resolved.notificationCleared && !h.smart.notificationVisible());
   board.rows[1].disconnected = true;
   board.total = 5;
   assert(!board.allDetached());  // another session may be outside the window
@@ -220,7 +222,7 @@ void lastClientExitTest() {
   h.setState(BuddyState::Offline);
   const auto exit = h.tick(2200);
   assert(exit.switchApp && exit.app == SmartApp::ClockWeather);
-  assert(exit.notificationCleared && !h.smart.notificationVisible());
+  assert(!exit.notificationCleared && !h.smart.notificationVisible());
   assert(!h.tick(2300).switchApp);
   board = twoSessions(BuddyState::Working, BuddyState::Idle);
   h.setSessions(board);
@@ -343,16 +345,24 @@ void taskCompleteNotificationExpiryTest() {
   a = h.tick(2500);
   assert(a.notificationCleared && !h.smart.notificationVisible());
 
-  // Higher-priority prompts keep their existing contract: they stay until the
-  // user closes them, the event is resolved or the sessions disconnect.
+  // Prompt and error banners also clear when the event is resolved without a
+  // touch, otherwise the underlying view would stay frozen.
   h.setState(BuddyState::PermissionRequired);
   a = h.tick(2600);
   assert(a.notificationRaised && h.smart.notificationVisible());
   assert(h.smart.notificationKind() == SmartNotificationKind::Permission);
   h.setState(BuddyState::Idle);
   a = h.tick(2700);
-  assert(!a.notificationCleared && h.smart.notificationVisible());
-  assert(h.smart.notificationKind() == SmartNotificationKind::Permission);
+  assert(a.notificationCleared && !h.smart.notificationVisible());
+  assert(h.smart.notificationKind() == SmartNotificationKind::None);
+
+  h.setState(BuddyState::Error);
+  a = h.tick(2800);
+  assert(a.notificationRaised && h.smart.notificationVisible());
+  assert(h.smart.notificationKind() == SmartNotificationKind::Error);
+  h.setState(BuddyState::Idle);
+  a = h.tick(2900);
+  assert(a.notificationCleared && !h.smart.notificationVisible());
 }
 
 void disconnectReconnectTest() {

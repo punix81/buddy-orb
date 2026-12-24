@@ -293,5 +293,24 @@ int main() {
   assert(!navigationSmart.notificationVisible());
   assert(buddyDraws == buddyBeforeComplete + 1);
   assert(buddyNoticeDraws == noticesBeforeComplete + 1);
+
+  // A permission banner whose prompt was answered in OpenCode also releases
+  // the frozen view without any touch.
+  const int noticesBeforeResolved = buddyNoticeDraws;
+  const int buddyBeforeResolved = buddyDraws;
+  navigationModel.setState(buddy::BuddyState::PermissionRequired, fakeMs + 10);
+  navigationModel.mutableMetrics().pendingPermissions = 1;
+  navigationModel.mutableMetrics().activeSessions = 1;
+  fakeMs += 10;
+  sample(false);
+  assert(buddyNoticeDraws == noticesBeforeResolved + 1);
+  assert(buddyNoticeKind == buddy::SmartNotificationKind::Permission);
+  navigationModel.setState(buddy::BuddyState::Thinking, fakeMs + 10);
+  navigationModel.mutableMetrics().pendingPermissions = 0;
+  fakeMs += 10;
+  sample(false);
+  assert(!navigationSmart.notificationVisible());
+  assert(buddyDraws == buddyBeforeResolved + 1);
+  assert(buddyNoticeDraws == noticesBeforeResolved + 1);
   puts("OK: NiceMCU navigation, held touches, diagnostics, Clock & Weather and notification priority");
 }
